@@ -1,0 +1,4 @@
+# Dependencies and local secrets, everywhere in the repository
+node_modules/
+.env
+*.pem
