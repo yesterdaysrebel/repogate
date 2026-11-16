@@ -1,0 +1,7 @@
+{
+  "name": "repogate-spike-s2",
+  "private": true,
+  "type": "module",
+  "scripts": { "probe": "node probe.mjs" },
+  "dependencies": { "octokit": "^4.0.0" }
+}
