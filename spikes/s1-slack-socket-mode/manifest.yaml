@@ -1,0 +1,25 @@
+# Slack app manifest for spike S1 (S0-04).
+# Create the app at https://api.slack.com/apps -> Create New App -> From a manifest,
+# pick the test workspace, and paste this file.
+display_information:
+  name: RepoGate Spike
+  description: Throwaway app for spike S1. Delete after the spike.
+features:
+  bot_user:
+    display_name: repogate-spike
+    always_online: false
+  slash_commands:
+    - command: /repogate-spike
+      description: Opens a test form
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - commands
+      - chat:write
+settings:
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
