@@ -1,0 +1,12 @@
+# A RepoGate ledger entry, shaped like PLAN.md section 10.
+# Case 1 checks that safe-settings ignores this folder.
+id: spike-0001
+kind: temporary_access
+requested_by: TEST_USER
+approved_by: OWNER
+repository: spike-s3-target
+grant:
+  type: collaborator
+  username: TEST_USER
+  permission: push
+expires_at: 2026-11-19T17:00:00Z

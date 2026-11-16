@@ -1,0 +1,3 @@
+# Organization-wide defaults read by safe-settings. Kept minimal for the spike.
+repository:
+  has_wiki: false
