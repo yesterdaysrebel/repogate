@@ -1,0 +1,4 @@
+# safe-settings deployment settings: limits the spike to its own repository.
+restrictedRepos:
+  include:
+    - spike-s3-target

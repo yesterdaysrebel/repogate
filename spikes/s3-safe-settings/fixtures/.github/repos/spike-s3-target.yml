@@ -1,0 +1,6 @@
+# safe-settings file for the spike's target repository.
+# Cases 2 and 4 add entries to the lists below; see RUNBOOK.md.
+repository:
+  name: spike-s3-target
+collaborators: []
+teams: []
