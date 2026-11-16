@@ -1,0 +1,38 @@
+name: Spike
+description: A time-boxed investigation that answers a question.
+labels: ["type:spike"]
+body:
+  - type: textarea
+    id: questions
+    attributes:
+      label: Questions to answer
+      value: |
+        1. 
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: What will be tried, and where.
+    validations:
+      required: true
+  - type: textarea
+    id: pass
+    attributes:
+      label: Pass conditions
+      description: What answer lets the design go ahead.
+    validations:
+      required: true
+  - type: input
+    id: timebox
+    attributes:
+      label: Time box
+      placeholder: half a day
+    validations:
+      required: true
+  - type: textarea
+    id: fallback
+    attributes:
+      label: If it fails
+      description: The fallback design.
