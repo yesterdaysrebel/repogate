@@ -1,0 +1,11 @@
+# Emergency admin allowed: allow_admin overrides max_role for admin only.
+version: 1
+approvers:
+  platform: { github_team: platform-leads }
+rules: []
+emergency:
+  who: { github_team: on-call }
+  max_role: write
+  max_duration: 1h
+  allow_admin: true
+  review_by: platform

@@ -1,0 +1,4 @@
+version: 1
+approvers:
+  platform: { github_team: platform-leads
+rules: []

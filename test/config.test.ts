@@ -26,6 +26,7 @@ describe('loadConfig', () => {
       mode: 'all-in-one',
       logLevel: 'info',
       github: { org: 'acme', policyRepository: 'repogate-policy', policyBranch: 'main', settingsRepository: 'admin' },
+      policy: { path: 'policy.yaml', allowUnprotected: false },
     });
   });
 
@@ -50,6 +51,11 @@ describe('loadConfig', () => {
     const config = loadConfig({ REPOGATE_CONFIG_FILE: file, REPOGATE_GITHUB_ORG: 'from-env' });
     expect(config.logLevel).toBe('debug');
     expect(config.github).toEqual({ org: 'from-env', policyRepository: 'policy', policyBranch: 'release', settingsRepository: 'admin' });
+  });
+
+  it('parses the unprotected-policy override, and rejects other values', () => {
+    expect(loadConfig({ ...required, REPOGATE_ALLOW_UNPROTECTED_POLICY: 'true' }).policy.allowUnprotected).toBe(true);
+    expect(problems({ ...required, REPOGATE_ALLOW_UNPROTECTED_POLICY: 'yes' })[0]).toMatch(/^Invalid setting policy.allowUnprotected \(REPOGATE_ALLOW_UNPROTECTED_POLICY\)/);
   });
 
   it('reports an unreadable config file', () => {

@@ -22,6 +22,12 @@ const ConfigSchema = z.object({
     policyBranch: z.string().min(1),
     settingsRepository: z.string().min(1),
   }),
+  policy: z.object({
+    /** Path of the policy file in the policy repository. */
+    path: z.string().min(1),
+    /** Run even if the policy branch is unprotected (record 0003). Not recommended. */
+    allowUnprotected: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]),
+  }),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -34,6 +40,8 @@ const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string }> =
   { path: 'github.policyRepository', env: 'REPOGATE_POLICY_REPOSITORY' },
   { path: 'github.policyBranch', env: 'REPOGATE_POLICY_BRANCH', default: 'main' },
   { path: 'github.settingsRepository', env: 'REPOGATE_SETTINGS_REPOSITORY' },
+  { path: 'policy.path', env: 'REPOGATE_POLICY_PATH', default: 'policy.yaml' },
+  { path: 'policy.allowUnprotected', env: 'REPOGATE_ALLOW_UNPROTECTED_POLICY', default: 'false' },
 ];
 
 export class ConfigError extends Error {
