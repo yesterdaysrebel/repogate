@@ -1,6 +1,6 @@
 # 0003: GitHub Apps and permissions
 
-- **Status:** Proposed. Updated with spike S2 results ([report](../spikes/S2-github-permissions.md)); for acceptance at Gate A.
+- **Status:** Accepted at Gate A, 2026-11-17 ([note](../gates/A.md)).
 - **Date:** 2026-11-16
 - **Task:** S0-07 (#11)
 

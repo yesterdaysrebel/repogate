@@ -1,6 +1,6 @@
 # 0001: Control plane and agent
 
-- **Status:** Proposed. Waiting for spike S1 (Slack) and spike S2 (GitHub permissions).
+- **Status:** Accepted at Gate A, 2026-11-17 ([note](../gates/A.md)).
 - **Date:** 2026-11-16
 - **Task:** S0-07 (#11)
 
@@ -76,7 +76,7 @@ In the single-container editions the same job interface is called in-process. Th
 - Customers struggle to keep the agent running. Signal: health alerts on more than 1 in 10 agents per week.
 - Long-polling is blocked by customers' outbound proxies. (Then add a WebSocket or plain polling fallback.)
 
-## Open until the spikes report
+## Spike results (Gate A)
 
-- S2: whether the access-changing app can move the policy repository's default branch. If it cannot, the fixed branch name is still kept as a cheap safeguard.
-- S1: Socket Mode results, for the self-hosted control plane's connection to Slack.
+- S2 run A: an app with Administration on the policy repository **could** move its default branch, so the fixed branch name is required, not just a safeguard. With the access app installed on selected repositories (record 0003), it cannot reach the policy repository at all.
+- S1: Socket Mode passed; see record 0004.
