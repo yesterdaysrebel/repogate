@@ -47,7 +47,7 @@ git push --force-with-lease
 
 ## Building and testing
 
-You need Node.js 22 or later.
+You need Node.js 24 (see `.nvmrc`).
 
 ```bash
 npm ci            # install exact dependency versions
