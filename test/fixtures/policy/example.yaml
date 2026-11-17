@@ -1,0 +1,53 @@
+# Example policy, version 1. Used in tests and documentation.
+version: 1
+
+approvers:
+  platform: { github_team: platform-leads }
+  security: { github_users: [sam-sec, rui-sec] }
+
+rules:
+  # Engineers can get read, triage or write for up to 8 hours, approved by platform leads.
+  - action: temporary_access
+    who: { github_team: engineering }
+    repositories: "*"
+    roles: [read, triage, write]
+    max_duration: 8h
+    approver: platform
+
+  # Maintain and admin are shorter, and security approves.
+  - action: temporary_access
+    who: { github_team: engineering }
+    repositories: "*"
+    roles: [maintain, admin]
+    max_duration: 2h
+    approver: security
+
+  # Anyone in engineering can create private or internal repositories without approval.
+  - action: create_repository
+    who: { github_team: engineering }
+    visibility: [private, internal]
+    approver: none
+
+  # Permanent write on service repositories needs platform approval.
+  - action: repository_access
+    who: { github_team: engineering }
+    repositories: ["svc-*", payments-api]
+    roles: [read, write]
+    approver: platform
+
+  - action: team_membership
+    who: { github_team: engineering }
+    teams: [frontend, backend]
+    approver: platform
+
+  - action: archive_repository
+    who: { github_team: platform-leads }
+    repositories: "*"
+    approver: none
+
+emergency:
+  who: { github_team: on-call }
+  max_role: write
+  max_duration: 2h
+  allow_admin: false
+  review_by: platform

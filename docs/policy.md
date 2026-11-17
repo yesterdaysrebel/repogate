@@ -1,0 +1,86 @@
+# The policy file
+
+The policy file says who may ask for what, and who approves. It lives in your **policy repository**, on the branch named by `REPOGATE_POLICY_BRANCH` (default `main`), at `REPOGATE_POLICY_PATH` (default `policy.yaml`).
+
+RepoGate checks every request against it twice: once when someone asks, and again in the agent just before the change is made. The agent reads the file itself and does not trust the first check (design record [0001](decisions/0001-control-plane-and-agent.md)).
+
+A complete example: [test/fixtures/policy/example.yaml](../test/fixtures/policy/example.yaml).
+
+## Protect the branch
+
+The policy branch must have a ruleset that requires a reviewed pull request, with **no bypass list**. Also require review from code owners and add a `CODEOWNERS` file naming your approving team, so no bot's approval can count (spike S2). RepoGate refuses to start if the branch has no pull-request rule. `REPOGATE_ALLOW_UNPROTECTED_POLICY=true` overrides this; don't use it outside testing.
+
+On GitHub Free, rulesets work only on public repositories. Make the policy repository public (it holds rules, not secrets) or use a paid plan.
+
+## Format (version 1)
+
+```yaml
+version: 1
+
+approvers:                     # named groups of approvers
+  platform: { github_team: platform-leads }
+  security: { github_users: [sam-sec, rui-sec] }
+
+rules:
+  - action: temporary_access
+    who: { github_team: engineering }
+    repositories: "*"          # or a list: ["svc-*", payments-api]
+    roles: [read, triage, write]
+    max_duration: 8h           # 30m, 8h, 2d
+    approver: platform         # a group above, or none
+
+emergency:                     # optional
+  who: { github_team: on-call }
+  max_role: write
+  max_duration: 2h
+  allow_admin: false
+  review_by: platform
+```
+
+### Who
+
+`who` and approver groups are either `{ github_team: <team slug> }` or `{ github_users: [<login>, …] }`. Team membership is read from GitHub at the time of each check.
+
+### Actions and their fields
+
+| Action | What it allows | Fields it needs |
+| --- | --- | --- |
+| `create_repository` | Create a repository | `visibility`: any of `private`, `internal`, `public` |
+| `archive_repository` | Archive a repository | `repositories` |
+| `repository_access` | Permanent access for a person or team | `repositories`, `roles` |
+| `temporary_access` | Access that is removed automatically | `repositories`, `roles`, `max_duration` |
+| `team_membership` | Join a team | `teams`: list of team slugs, or `"*"` |
+
+Every rule also has `action`, `who` and `approver`. A field that doesn't apply to the action is an error.
+
+Roles, lowest to highest: `read`, `triage`, `write`, `maintain`, `admin`.
+
+Repository and team patterns may use `*` (for example `svc-*`). `"*"` alone means all.
+
+## How a request is decided
+
+1. Rules are checked in file order. The **first** rule whose action, `who` and fields all match decides, and its `approver` approves (or `none`: no approval).
+2. If no rule matches, the request is **refused**. The requester is told why (for example "8h is longer than the 2h allowed"), and the refusal includes the rule that would have allowed it, for the policy owners.
+3. **Nobody can approve their own request**, even if they are in the approver group.
+4. An approver must be in the rule's approver group, checked against GitHub at the time of the click.
+
+### Emergency access
+
+Emergency requests skip the rules and approval, within the caps in `emergency`:
+
+- Only temporary access, only for people in `emergency.who`.
+- Role at most `max_role`, duration at most `max_duration`. Anything above is refused.
+- `admin` is refused unless `allow_admin: true`. `allow_admin` permits `admin` specifically; it does not lift `max_role` for other roles (for example `maintain` when `max_role` is `write`).
+- `review_by` names the group that reviews emergency grants afterwards.
+
+## When the file is invalid
+
+RepoGate re-reads the file every minute. If a new version is invalid, it logs each problem with the file, line, column and field, for example:
+
+```
+acme/policy@main:policy.yaml:9:19 rules[0].max_duration: must be a duration like 30m, 8h or 2d
+```
+
+and **keeps the last valid policy in force**. If no valid version has ever loaded, every request is refused.
+
+Checks include: YAML syntax, unknown keys, wrong types, durations, fields required by or not applying to each action, and approver groups that are not defined.

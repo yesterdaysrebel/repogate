@@ -1,0 +1,8 @@
+version: 1
+approvers:
+  platform: { github_team: platform-leads }
+rules:
+  - action: create_repository
+    who: { github_team: engineering }
+    visibility: [private]
+    approver: platfrom

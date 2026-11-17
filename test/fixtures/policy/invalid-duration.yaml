@@ -1,0 +1,10 @@
+version: 1
+approvers:
+  platform: { github_team: platform-leads }
+rules:
+  - action: temporary_access
+    who: { github_team: engineering }
+    repositories: "*"
+    roles: [write]
+    max_duration: 8 hours
+    approver: platform
