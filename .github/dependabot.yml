@@ -11,6 +11,10 @@ updates:
       runtime-dependencies:
         dependency-type: production
         update-types: [minor, patch]
+    ignore:
+      # Node types follow the Node major we run (24); a major bump is a deliberate change.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
     commit-message: { prefix: deps }
   - package-ecosystem: github-actions
     directory: /
@@ -22,4 +26,8 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly, day: monday }
+    ignore:
+      # Stay on Node 24 (LTS) until we decide to move; patch and minor updates still come.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     commit-message: { prefix: deps }
