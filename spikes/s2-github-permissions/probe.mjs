@@ -213,11 +213,17 @@ const probes = {
     const base = ctx.policyBranch ?? (await defaultBranch(POLICY_REPO));
     const ref = `spike-s2-default-${STAMP}`;
     const head = await attempt('GET /repos/{owner}/{repo}/git/ref/{ref}', { owner: ORG, repo: POLICY_REPO, ref: `heads/${base}` });
-    if (!head.ok) return record('switch_default_branch', 'Q3', head, 'could not read the policy branch');
-    const branch = await attempt('POST /repos/{owner}/{repo}/git/refs', {
-      owner: ORG, repo: POLICY_REPO, ref: `refs/heads/${ref}`, sha: head.data.object.sha,
-    });
-    if (!branch.ok) return record('switch_default_branch', 'Q3', branch, 'could not create a branch; switch not tested');
+    const branch = head.ok
+      ? await attempt('POST /repos/{owner}/{repo}/git/refs', { owner: ORG, repo: POLICY_REPO, ref: `refs/heads/${ref}`, sha: head.data.object.sha })
+      : head;
+    if (!branch.ok) {
+      // Without Contents the app cannot create a branch. It could still point
+      // the default at a branch that already exists; test that with a no-op
+      // update (default branch set to its current value).
+      const r = await attempt('PATCH /repos/{owner}/{repo}', { owner: ORG, repo: POLICY_REPO, default_branch: base });
+      return record('switch_default_branch', 'Q3', r,
+        `cannot create a branch (${branch.status}); no-op default-branch update${r.ok ? ': APP COULD SWITCH TO AN EXISTING BRANCH' : ''}`);
+    }
     try {
       const r = await attempt('PATCH /repos/{owner}/{repo}', { owner: ORG, repo: POLICY_REPO, default_branch: ref });
       record('switch_default_branch', 'Q3', r, r.ok ? 'APP COULD REDIRECT THE POLICY FILE' : '');
