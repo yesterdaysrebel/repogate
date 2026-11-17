@@ -14,9 +14,12 @@ import type {
   MessageContent,
   MessageRef,
 } from '../chat/index.js';
-import { APPROVE_ACTION, DENY_ACTION, fallbackText, parseCommand, readValues, toBlocks, toErrors, toModal, type ViewStateValues } from './blocks.js';
+import { APPROVE_ACTION, DENY_ACTION, OPEN_FORM_ACTION, fallbackText, formLauncher, parseCommand, readValues, toBlocks, toErrors, toModal, type ViewStateValues } from './blocks.js';
 
 export const SLACK_ADAPTER_NAME = 'slack';
+
+/** Trigger token prefix for commands typed in the app chat, which carry no Slack trigger_id. */
+const DEFERRED = 'deferred:';
 
 export type SlackConnectionState = 'starting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -32,6 +35,9 @@ export class SlackAdapter implements ChatAdapter {
   private state: SlackConnectionState = 'starting';
   private readonly forms = new Map<string, readonly string[]>();
   private readonly users = new Map<string, ChatUser>();
+  /** Forms waiting for their "Open form" click, by launch id. Expire after 15 minutes. */
+  private readonly launches = new Map<string, { form: Form; userId: string; expires: number }>();
+  private launchSeq = 0;
 
   private commandHandler?: (e: CommandEvent) => Promise<void>;
   private formHandler?: (e: FormSubmitEvent) => Promise<FormResponse>;
@@ -42,7 +48,9 @@ export class SlackAdapter implements ChatAdapter {
   ) {
     const log = options.logger.child({ component: 'slack' });
     const logger: BoltLogger = {
-      debug: (...m: unknown[]) => log.debug(m.map(String).join(' ')),
+      // Bolt's debug output includes raw Slack payloads (user text, the legacy
+      // verification token), which field-name redaction cannot reach. Drop it.
+      debug: () => undefined,
       info: (...m: unknown[]) => log.info(m.map(String).join(' ')),
       warn: (...m: unknown[]) => log.warn(m.map(String).join(' ')),
       error: (...m: unknown[]) => log.error(m.map(String).join(' ')),
@@ -99,6 +107,37 @@ export class SlackAdapter implements ChatAdapter {
       }
     });
 
+    // People can type commands in RepoGate's own chat (the Messages tab):
+    // "create-repo", "link", "help", with or without a leading /repogate.
+    this.app.message(async ({ message }) => {
+      if (message.channel_type !== 'im' || message.subtype !== undefined || !('user' in message) || !message.user || ('bot_id' in message && message.bot_id)) return;
+      const text = 'text' in message ? (message.text ?? '') : '';
+      const { subcommand, args } = parseCommand(text);
+      const event: CommandEvent = {
+        context: { workspaceId: ('team' in message && message.team) || '', channelId: message.channel, user: { id: message.user, displayName: message.user } },
+        subcommand,
+        args,
+        // A typed message gives no trigger to open a form with; openForm posts
+        // an "Open form" button instead, and the click opens it.
+        trigger: { token: `${DEFERRED}${message.channel}|${message.user}` },
+      };
+      await this.commandHandler?.(event).catch((e: unknown) => log.error({ err: e }, 'command handler failed'));
+    });
+
+    this.app.action({ type: 'block_actions', action_id: OPEN_FORM_ACTION }, async ({ ack, body, action }) => {
+      await ack();
+      if (body.type !== 'block_actions' || action.type !== 'button') return;
+      const launch = this.launches.get(action.value ?? '');
+      const channel = body.channel?.id ?? body.user.id;
+      if (!launch || launch.expires < Date.now() || launch.userId !== body.user.id) {
+        await this.app.client.chat.postMessage({ channel, text: 'This form has expired. Type the command again.' });
+        return;
+      }
+      this.launches.delete(action.value ?? '');
+      this.forms.set(launch.form.id, launch.form.fields.map((f) => f.id));
+      await this.app.client.views.open({ trigger_id: body.trigger_id, view: toModal(launch.form) });
+    });
+
     this.app.action({ type: 'block_actions', action_id: new RegExp(`^(${APPROVE_ACTION}|${DENY_ACTION})$`) }, async ({ ack, body, action }) => {
       await ack();
       if (body.type !== 'block_actions' || action.type !== 'button' || !body.channel || !body.message) return;
@@ -145,6 +184,15 @@ export class SlackAdapter implements ChatAdapter {
   }
 
   async openForm(trigger: FormTrigger, form: Form): Promise<void> {
+    if (trigger.token.startsWith(DEFERRED)) {
+      const [channel = '', userId = ''] = trigger.token.slice(DEFERRED.length).split('|');
+      const launchId = `L${Date.now().toString(36)}${(this.launchSeq++).toString(36)}`;
+      const now = Date.now();
+      for (const [id, l] of this.launches) if (l.expires < now) this.launches.delete(id);
+      this.launches.set(launchId, { form, userId, expires: now + 15 * 60_000 });
+      await this.app.client.chat.postMessage({ channel, text: `${form.title}: click Open form`, blocks: formLauncher(form.title, launchId) });
+      return;
+    }
     this.forms.set(form.id, form.fields.map((f) => f.id));
     await this.app.client.views.open({ trigger_id: trigger.token, view: toModal(form) });
   }

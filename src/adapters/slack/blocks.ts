@@ -8,6 +8,8 @@ import type { DecisionRequest, Form, FormField, FormValues, MessageContent, Mess
 
 export const APPROVE_ACTION = 'repogate_approve';
 export const DENY_ACTION = 'repogate_deny';
+/** Button that opens a form requested by a typed message in the app chat. */
+export const OPEN_FORM_ACTION = 'repogate_open_form';
 /** action_id of every form input; the block_id is the field id. */
 export const VALUE_ACTION = 'value';
 
@@ -123,8 +125,21 @@ export function fallbackText(content: MessageContent): string {
   return content.summary ?? content.title;
 }
 
-/** Splits `/repogate <subcommand> <args>`. */
+/**
+ * Splits `<subcommand> <args>`. Accepts what people type in the app chat too:
+ * a leading `/repogate` or `/` is ignored, so `create-repo`, `/create-repo`
+ * and `/repogate create-repo` are the same.
+ */
 export function parseCommand(text: string): { subcommand: string; args: string } {
-  const [subcommand = '', ...rest] = text.trim().split(/\s+/);
+  const cleaned = text.trim().replace(/^\/repogate\b/i, '').trim().replace(/^\//, '');
+  const [subcommand = '', ...rest] = cleaned.split(/\s+/);
   return { subcommand: subcommand.toLowerCase(), args: rest.join(' ') };
+}
+
+/** Message with a button that opens a form; used when the request came from a typed message. */
+export function formLauncher(formTitle: string, launchId: string): KnownBlock[] {
+  return [
+    { type: 'section', text: { type: 'mrkdwn', text: `*${escape(formTitle)}*\nClick the button to fill in the form.` } },
+    { type: 'actions', block_id: 'launch', elements: [{ type: 'button', action_id: OPEN_FORM_ACTION, style: 'primary', text: plain('Open form', 75), value: launchId }] },
+  ];
 }

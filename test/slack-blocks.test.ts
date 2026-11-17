@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVE_ACTION, DENY_ACTION, escape, parseCommand, readValues, toBlocks, toErrors, toModal } from '../src/adapters/slack/blocks.js';
+import { APPROVE_ACTION, DENY_ACTION, OPEN_FORM_ACTION, escape, formLauncher, parseCommand, readValues, toBlocks, toErrors, toModal } from '../src/adapters/slack/blocks.js';
 import type { Form } from '../src/adapters/chat/index.js';
 
 const form: Form = {
@@ -86,7 +86,19 @@ describe('toBlocks', () => {
   });
 });
 
+describe('formLauncher', () => {
+  it('is a message with an Open form button carrying the launch id', () => {
+    expect(formLauncher('New repository', 'L1').at(-1)).toMatchObject({ type: 'actions', elements: [{ action_id: OPEN_FORM_ACTION, value: 'L1', text: { text: 'Open form' } }] });
+  });
+});
+
 describe('parseCommand', () => {
+  it('accepts what people type in the app chat', () => {
+    for (const text of ['create-repo', '/create-repo', '/repogate create-repo', '  /RepoGate   Create-Repo ']) {
+      expect(parseCommand(text)).toEqual({ subcommand: 'create-repo', args: '' });
+    }
+  });
+
   it('splits the subcommand from its arguments, case-insensitively', () => {
     expect(parseCommand('  Create-Repo  billing private ')).toEqual({ subcommand: 'create-repo', args: 'billing private' });
     expect(parseCommand('')).toEqual({ subcommand: '', args: '' });

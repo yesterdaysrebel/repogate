@@ -44,6 +44,15 @@ Every policy check is done on GitHub logins, so each chat user is linked once to
 
 Matching by email address was considered and rejected: GitHub emails are often private or differ from the work email, and a wrong match grants access to the wrong person.
 
+### Where people talk to RepoGate (amended 17 Nov 2026, owner's decision)
+
+People use RepoGate **inside the app's own chat** (Slack: the app's Messages tab). No channel is needed.
+
+- They type `create-repo`, `link` or `help` there; a leading `/repogate` or `/` is accepted. The `/repogate` slash command also works, anywhere.
+- Replies and later updates arrive in the same app chat.
+- Chat apps only open a form in response to a click or a slash command, not a typed message. So a typed command that needs a form gets an **Open form** button; the click opens the form.
+- **Approval requests go to each approver's own app chat** (S2-03), not to a shared channel. A channel can be added later as an option.
+
 ### Slack connection modes
 
 | Edition | Mode | Why |

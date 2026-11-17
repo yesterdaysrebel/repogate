@@ -73,6 +73,19 @@ describe('/repogate link (device flow)', () => {
   });
 });
 
+describe('device flow switched off on the app', () => {
+  it("shows GitHub's reason instead of a vague error", async () => {
+    const chat = new FakeChatAdapter();
+    const fetch = (async () => new Response(JSON.stringify({ error: 'device_flow_disabled', error_description: 'Device Flow must be explicitly enabled for this App' }), { status: 400 })) as typeof globalThis.fetch;
+    const linker = new DeviceFlowLinker({ clientId: 'Iv1.test', identities: new InMemoryIdentityLinks(), chat, logger: captureLogger().logger, fetch });
+    await linker.start({ workspaceId: 'W', user: { id: 'U-ALICE', displayName: 'Alice' } });
+    expect(chat.messagesTo(DM).at(-1)?.content).toMatchObject({
+      title: 'Could not start linking',
+      text: 'GitHub said: Device Flow must be explicitly enabled for this App. Ask your RepoGate administrator.',
+    });
+  });
+});
+
 describe('help and unknown commands', () => {
   it('shows help without needing a linked account', async () => {
     const s = setup([]);

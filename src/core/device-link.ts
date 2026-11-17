@@ -39,7 +39,8 @@ export class DeviceFlowLinker {
       code = await this.requestCode();
     } catch (e) {
       this.options.logger.error({ err: e }, 'could not start device flow');
-      await this.options.chat.postMessage(dm, { title: 'Could not start linking', text: 'GitHub did not answer. Please try again in a minute.', status: 'failed' });
+      const reason = e instanceof DeviceFlowError ? `GitHub said: ${e.message}. Ask your RepoGate administrator.` : 'GitHub did not answer. Please try again in a minute.';
+      await this.options.chat.postMessage(dm, { title: 'Could not start linking', text: reason, status: 'failed' });
       return;
     }
     this.inProgress.add(key);
@@ -68,15 +69,18 @@ export class DeviceFlowLinker {
       headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'repogate' },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).pathname}`);
-    return (await res.json()) as Record<string, unknown>;
+    // GitHub answers device-flow errors with a JSON body (sometimes with HTTP
+    // 400); return it so the caller can show GitHub's reason.
+    const data = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (data && (res.ok || typeof data.error === 'string')) return data;
+    throw new Error(`HTTP ${res.status} from ${new URL(url).pathname}`);
   }
 
   private async requestCode(): Promise<DeviceCode> {
     const base = this.options.githubUrl ?? 'https://github.com';
     const data = await this.post(`${base}/login/device/code`, { client_id: this.options.clientId });
     if (typeof data.device_code !== 'string' || typeof data.user_code !== 'string') {
-      throw new Error(`Device flow not available: ${String(data.error_description ?? data.error ?? 'unexpected response')}`);
+      throw new DeviceFlowError(String(data.error_description ?? data.error ?? 'unexpected response'));
     }
     return data as unknown as DeviceCode;
   }
@@ -127,6 +131,14 @@ export class DeviceFlowLinker {
     const user = (await res.json()) as { login?: string };
     if (!user.login) throw new Error('GitHub returned no login');
     return user.login;
+  }
+}
+
+/** GitHub refused to start the device flow, with a reason worth showing. */
+export class DeviceFlowError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeviceFlowError';
   }
 }
 
