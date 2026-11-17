@@ -47,4 +47,35 @@ git push --force-with-lease
 
 ## Building and testing
 
-The code base does not exist yet. This section will cover setup, build and test commands once the first code lands (Sprint 1).
+You need Node.js 22 or later.
+
+```bash
+npm ci            # install exact dependency versions
+npm run check     # lint, type check and tests, as CI runs them
+npm run build     # compile to dist/
+```
+
+To run it locally:
+
+```bash
+export REPOGATE_GITHUB_ORG=your-test-org
+export REPOGATE_POLICY_REPOSITORY=repogate-policy
+export REPOGATE_SETTINGS_REPOSITORY=admin
+npm run build && npm start
+```
+
+Settings can also come from a YAML file named by `REPOGATE_CONFIG_FILE`; environment variables win. A missing or invalid setting stops the program with a message naming it.
+
+### Code layout
+
+| Folder | What it holds |
+| --- | --- |
+| `src/core/` | Job model and the queue between control plane and agent |
+| `src/policy/` | Policy schema, parser and evaluator, used by both parts |
+| `src/agent/` | Re-checks and applies jobs; holds the GitHub credentials |
+| `src/control-plane/` | Chat, forms, approvals, the job queue's sending side |
+| `src/adapters/chat/` | The chat adapter interface |
+| `src/adapters/slack/` | The Slack adapter |
+| `test/` | Vitest tests |
+
+`src/core`, `src/policy` and `src/agent` must not import a specific chat adapter; lint enforces this (design record 0004).
