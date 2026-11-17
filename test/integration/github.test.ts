@@ -2,9 +2,10 @@
  * Integration tests against a real GitHub test organization. They run on a
  * schedule and by hand (`npm run test:integration`), never on pull requests.
  *
- * Needs a GitHub App with the access app's permissions (record 0003:
- * Administration write, Members write, Metadata read), installed on the
- * organization:
+ * Needs one test GitHub App that stands in for both RepoGate apps (record
+ * 0003): Administration write, Members write, Contents write, Metadata read,
+ * installed on all repositories of the test organization. (In production the
+ * access app has no Contents permission; the split is tested by spike S2.)
  *   REPOGATE_IT_ORG          test organization, e.g. repogate-test-team
  *   REPOGATE_IT_APP_ID       the app's ID
  *   REPOGATE_IT_PRIVATE_KEY  the app's private key (PEM), or
