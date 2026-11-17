@@ -1,6 +1,6 @@
 # 0004: Chat adapter interface
 
-- **Status:** Proposed. Waiting for spike S1 (Slack Socket Mode).
+- **Status:** Accepted at Gate A, 2026-11-17 ([note](../gates/A.md)).
 - **Date:** 2026-11-16
 - **Task:** S0-07 (#11)
 
@@ -65,7 +65,8 @@ Both modes use the same Bolt handlers; only the receiver differs.
 - Building the Teams adapter needs changes to the core flow, not only a new adapter.
 - More than 1 in 5 first-time users abandon at the linking step in the alpha.
 
-## Open until spike S1 reports
+## Spike S1 results (Gate A)
 
-- What Slack shows for a command sent while the app is disconnected, which sets the error message we document.
-- Whether the manifest needs edits, which affects the install guide (S2-05).
+- A command sent while the app is disconnected fails immediately in Slack ("failed because the app did not respond") and is not delivered later. The troubleshooting guide explains this, and the health endpoint reports the socket state.
+- The manifest works without edits; the app-level token (`connections:write`) is created by hand, as an install-guide step.
+- The app reconnected by itself 6 seconds after a 60-second network drop.

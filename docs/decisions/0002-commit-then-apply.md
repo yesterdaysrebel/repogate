@@ -1,6 +1,6 @@
 # 0002: Commit then apply
 
-- **Status:** Proposed. Updated with spike S3 results; for acceptance at Gate A.
+- **Status:** Accepted at Gate A, 2026-11-17 ([note](../gates/A.md)).
 - **Date:** 2026-11-16
 - **Task:** S0-07 (#11)
 
