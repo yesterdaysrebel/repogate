@@ -23,7 +23,7 @@ Runbook for [spike S3](../../PLAN.md#s3--safe-settings-compatibility-one-day). N
    sed -i "s/TEST_USER/<second account>/; s/OWNER/<your login>/" /tmp/s3-admin/repogate/ledger/2026/11/spike-0001.yaml
    cd /tmp/s3-admin && git add -A && git commit -m "spike S3 fixtures" && git push
    ```
-3. **Deploy safe-settings** following its README for the release you use (note the version in the report). Create its GitHub App from the repository's `app.yml`, install it on the test organization, and run its container locally with a tunnel such as smee.io for webhooks. Set these environment variables:
+3. **Deploy safe-settings** (as run on 2026-11-17: built from tag `3.0.0` with its own Dockerfile, with a separate `smee-client` container relaying webhooks, because the image leaves out `smee-client`. Its app needs **Organization → Custom organization roles: read**, or it silently skips removing teams). Follow its README for the release you use (note the version in the report). Create its GitHub App from the repository's `app.yml`, install it on the test organization, and run its container locally with a tunnel such as smee.io for webhooks. Set these environment variables:
    - `ADMIN_REPO=admin`
    - `CRON=*/2 * * * *` (a full sync every 2 minutes, so drift shows up quickly)
    - `DEPLOYMENT_CONFIG_FILE` pointing at `deployment-settings.yml`, which limits it to `spike-s3-target`.
