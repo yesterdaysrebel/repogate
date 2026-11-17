@@ -59,6 +59,12 @@ interface Pending {
 export const CREATE_REPOSITORY_FORM = 'create_repository';
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
+const HELP: MessageContent = {
+  title: 'RepoGate commands',
+  text: '/repogate create-repo: ask for a new repository\n/repogate link: link your GitHub account (once)\n/repogate help: this message',
+  status: 'info',
+};
+
 /**
  * The request flow, chat-app neutral: a command opens a form, the policy is
  * checked, approvers decide, the job goes to the agent, and everyone is told
@@ -77,6 +83,8 @@ export class RequestFlow {
       jobs: JobSubmitter;
       logger: Logger;
       newId?: () => string;
+      /** Handles `/repogate link`; without it, linking is not offered. */
+      linker?: { start(context: ChatContext): Promise<void> };
     },
   ) {
     const { chat } = options;
@@ -93,18 +101,25 @@ export class RequestFlow {
   // --- Events --------------------------------------------------------------
 
   private async onCommand(e: CommandEvent): Promise<void> {
+    // Linking and help work before someone has linked their GitHub account.
+    if (e.subcommand === 'link') {
+      if (this.options.linker) await this.options.linker.start(e.context);
+      else await this.tell(e.context.user.id, { title: 'Linking is not set up', text: 'Ask your RepoGate administrator to enable device flow.', status: 'failed' });
+      return;
+    }
+    if (e.subcommand === '' || e.subcommand === 'help') {
+      await this.tell(e.context.user.id, HELP);
+      return;
+    }
     const login = await this.loginOrPrompt(e.context);
     if (!login) return;
     switch (e.subcommand) {
+      case 'create-repo':
       case 'repo':
         await this.options.chat.openForm(e.trigger, this.createRepositoryForm(e.context));
         return;
       default:
-        await this.tell(e.context.user.id, {
-          title: 'RepoGate commands',
-          text: '`/repogate repo`: ask for a new repository.',
-          status: 'info',
-        });
+        await this.tell(e.context.user.id, { ...HELP, title: `Unknown command "${e.subcommand}"` });
     }
   }
 
