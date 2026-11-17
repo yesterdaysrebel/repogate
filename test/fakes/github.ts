@@ -1,0 +1,89 @@
+/**
+ * A tiny in-memory GitHub REST API, served through a `fetch` function, for
+ * unit tests. It knows repositories, installations and installation tokens,
+ * records every request, and can fail on demand.
+ */
+export interface FakeRepo {
+  name: string;
+  visibility: 'private' | 'internal' | 'public';
+}
+
+export interface FakeFailure {
+  method: string;
+  /** Path prefix, for example `/orgs/acme/repos`. */
+  path: string;
+  status: number;
+  /** How many times to fail before behaving normally. */
+  times: number;
+  /** Apply the request first, then fail (a response lost after the change was made). */
+  afterApplying?: boolean;
+}
+
+export class FakeGitHub {
+  readonly repos = new Map<string, FakeRepo>();
+  readonly requests: Array<{ method: string; path: string; authorization: string | null }> = [];
+  readonly failures: FakeFailure[] = [];
+  token = 'ghs_FAKE_INSTALLATION_TOKEN_123';
+
+  constructor(readonly org = 'acme') {}
+
+  fail(failure: FakeFailure): void {
+    this.failures.push(failure);
+  }
+
+  count(method: string, path: string): number {
+    return this.requests.filter((r) => r.method === method && r.path === path).length;
+  }
+
+  readonly fetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const path = url.pathname;
+    const headers = new Headers(init?.headers);
+    this.requests.push({ method, path, authorization: headers.get('authorization') });
+
+    const failure = this.failures.find((f) => f.times > 0 && f.method === method && path.startsWith(f.path));
+    if (failure) {
+      failure.times -= 1;
+      if (failure.afterApplying) this.handle(method, path, init);
+      return this.json(failure.status, { message: `Injected ${failure.status}` });
+    }
+    return this.handle(method, path, init);
+  }) as typeof fetch;
+
+  private handle(method: string, path: string, init?: RequestInit): Response {
+    const org = this.org;
+    if (method === 'GET' && path === `/orgs/${org}/installation`) return this.json(200, { id: 42, app_slug: 'repogate-test' });
+    if (method === 'POST' && path === '/app/installations/42/access_tokens') {
+      return this.json(201, { token: this.token, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: {}, repository_selection: 'selected' });
+    }
+    if (method === 'POST' && path === `/orgs/${org}/repos`) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { name: string; visibility?: FakeRepo['visibility'] };
+      if (this.repos.has(body.name.toLowerCase())) {
+        return this.json(422, { message: 'Repository creation failed.', errors: [{ field: 'name', message: 'name already exists on this account' }] });
+      }
+      const repo: FakeRepo = { name: body.name, visibility: body.visibility ?? 'private' };
+      this.repos.set(body.name.toLowerCase(), repo);
+      return this.json(201, this.repoJson(repo));
+    }
+    const m = path.match(new RegExp(`^/repos/${org}/([^/]+)$`));
+    if (m) {
+      const repo = this.repos.get(m[1]!.toLowerCase());
+      if (method === 'GET') return repo ? this.json(200, this.repoJson(repo)) : this.json(404, { message: 'Not Found' });
+      if (method === 'DELETE') {
+        if (!repo) return this.json(404, { message: 'Not Found' });
+        this.repos.delete(m[1]!.toLowerCase());
+        return new Response(null, { status: 204 });
+      }
+    }
+    return this.json(404, { message: `Fake GitHub has no route for ${method} ${path}` });
+  }
+
+  private repoJson(repo: FakeRepo) {
+    return { name: repo.name, full_name: `${this.org}/${repo.name}`, visibility: repo.visibility, private: repo.visibility !== 'public', html_url: `https://github.com/${this.org}/${repo.name}` };
+  }
+
+  private json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }
+}
