@@ -1,6 +1,6 @@
 # 0002: Commit then apply
 
-- **Status:** Proposed. Waiting for spike S3 (safe-settings).
+- **Status:** Proposed. Updated with spike S3 results; for acceptance at Gate A.
 - **Date:** 2026-11-16
 - **Task:** S0-07 (#11)
 
@@ -42,14 +42,14 @@ The agent writes only to its own paths: the safe-settings files of the repositor
 ### Temporary access and expiry
 
 - Grant: the commit adds the person to the safe-settings file **and** writes the ledger entry. The ledger entry records `previous_role` (none, read, triage, write, maintain).
-- Expiry: the scheduler commits the removal (the safe-settings entry goes back to `previous_role`, or is deleted if there was none) and marks the ledger entry `expired`; then it calls the API to apply the same change.
+- Expiry: the scheduler commits the removal (the safe-settings entry goes back to `previous_role`, or is deleted if there was none) and marks the ledger entry `expired`; then it **always** calls the API to apply the same change, whether or not safe-settings is installed. Spike S3 showed safe-settings can silently skip team removals, so it is never relied on alone.
 - Sweeper: on every start and every 5 minutes, the agent re-reads the ledger and expires anything overdue. This covers restarts and missed timers.
 
 ### Backup sweeper (agent down for a long time)
 
 A GitHub Actions workflow in the settings repository runs every 15 minutes. It reads the ledger and, for each overdue entry, makes the same commit the agent would. It needs only `contents: write` on the settings repository, not an administrator key.
 
-- **With safe-settings:** safe-settings then removes the access at its next sync.
+- **With safe-settings:** safe-settings removes a person's access on the push (seconds, in spike S3). A team's access is removed only if the safe-settings app can read organization roles; otherwise it stays. So the workflow's issue also lists overdue **team** grants for manual action, and the install guide tells safe-settings users to grant that permission.
 - **Without safe-settings:** the workflow cannot remove access. It opens an issue in the settings repository listing the overdue grants, and the next agent start applies them. This limit is documented.
 
 ## Consequences
@@ -64,8 +64,11 @@ A GitHub Actions workflow in the settings repository runs every 15 minutes. It r
 - Spike S3 shows commit-then-apply causes errors or a different end state (case 5).
 - In the alpha, more than 1 job in 50 fails at the commit step because of conflicts.
 
-## Open until spike S3 reports
+## Spike S3 results
 
-- Whether expiry can rely on safe-settings alone when it is installed (case 4: push event or only full sync, and how long).
-- Whether changing an entry back to its previous role restores access rather than removing the person (case 4b).
-- Which API responses during the race must be treated as success (case 5).
+[Report](../spikes/S3-safe-settings.md), safe-settings 3.0.0:
+
+- The ledger folder is ignored; grants in safe-settings' files are kept; API-only grants are removed within seconds.
+- Deleting an entry removes a person on the push event; changing it back restores the earlier permission rather than removing the person.
+- Commit-then-apply has no harmful race: either side may apply first, and the API returns 204 either way.
+- **Team removals are skipped silently** unless the safe-settings app can read organization roles. So expiry never relies on safe-settings alone.
