@@ -10,7 +10,7 @@ import { isMap, isSeq, parseDocument, YAMLSeq, type Document, type YAMLMap } fro
 export type Permission = 'pull' | 'triage' | 'push' | 'maintain' | 'admin';
 
 /** Repository settings for a new repository's safe-settings file. */
-export function newRepositoryFile(input: { name: string; visibility: string; description?: string }): string {
+export function newRepositoryFile(input: { name: string; visibility: string; description?: string; team?: string; teamPermission?: Permission }): string {
   const doc = parseDocument('# Managed by safe-settings. Created through RepoGate.\n');
   doc.contents = doc.createNode({
     repository: {
@@ -18,6 +18,7 @@ export function newRepositoryFile(input: { name: string; visibility: string; des
       visibility: input.visibility,
       ...(input.description !== undefined && { description: input.description }),
     },
+    ...(input.team && { teams: [{ name: input.team, permission: input.teamPermission ?? 'maintain' }] }),
   }) as unknown as typeof doc.contents;
   return doc.toString();
 }

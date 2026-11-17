@@ -27,10 +27,14 @@ export class GitHubExecutor implements JobExecutor {
       recorder: Recorder;
       protectedTargets: ProtectedTargets;
       logger: Logger;
+      /** Web link to a commit in the settings repository. */
+      commitUrl?: (sha: string) => string;
+      /** Permission the owning team gets on a new repository. */
+      owningTeamPermission?: 'push' | 'maintain' | 'admin';
     },
   ) {}
 
-  async execute(job: Job): Promise<{ commitSha?: string }> {
+  async execute(job: Job): Promise<{ commitSha?: string; links?: Record<string, string> }> {
     this.refuseForbidden(job);
     const log = this.options.logger.child({ jobId: job.id, type: job.type });
 
@@ -43,9 +47,12 @@ export class GitHubExecutor implements JobExecutor {
     }
 
     try {
-      const outcome = await this.apply(job);
+      const { outcome, url } = await this.apply(job);
       log.info({ commitSha, outcome }, 'change applied');
-      return { commitSha };
+      const links: Record<string, string> = {};
+      if (url) links.repository = url;
+      if (this.options.commitUrl) links.commit = this.options.commitUrl(commitSha);
+      return { commitSha, ...(Object.keys(links).length && { links }) };
     } catch (e) {
       // Record 0002: retry for up to 10 minutes, then revert the commit. The
       // retry loop and revert arrive with the recorder (S1-08); for now the
@@ -70,7 +77,7 @@ export class GitHubExecutor implements JobExecutor {
     }
   }
 
-  private async apply(job: Job): Promise<string> {
+  private async apply(job: Job): Promise<{ outcome: string; url?: string }> {
     const { operations } = this.options;
     const p = job.params;
     switch (job.type) {
@@ -83,17 +90,22 @@ export class GitHubExecutor implements JobExecutor {
           name,
           visibility: visibility as 'private' | 'internal' | 'public',
           ...(typeof p.description === 'string' && { description: p.description }),
+          ...(typeof p.template === 'string' && p.template && { template: p.template }),
         });
-        return r.outcome;
+        // The owning team is in the safe-settings file too (recorder), so safe-settings keeps it.
+        if (typeof p.team === 'string' && p.team) {
+          await operations.grantTeamRepository({ team: p.team, repository: name, permission: this.options.owningTeamPermission ?? 'maintain' });
+        }
+        return { outcome: r.outcome, url: r.url };
       }
       case 'add_collaborator':
-        return operations.addCollaborator({ repository: String(p.repository), username: String(p.username), permission: String(p.role) });
+        return { outcome: await operations.addCollaborator({ repository: String(p.repository), username: String(p.username), permission: String(p.role) }) };
       case 'add_team_member':
-        return operations.addTeamMember({ team: String(p.team), username: String(p.username) });
+        return { outcome: await operations.addTeamMember({ team: String(p.team), username: String(p.username) }) };
       case 'grant_team_repository':
-        return operations.grantTeamRepository({ team: String(p.team), repository: String(p.repository), permission: String(p.role) });
+        return { outcome: (await operations.grantTeamRepository({ team: String(p.team), repository: String(p.repository), permission: String(p.role) as 'push' })).outcome };
       case 'archive_repository':
-        return operations.archiveRepository({ repository: String(p.repository) });
+        return { outcome: await operations.archiveRepository({ repository: String(p.repository) }) };
       case 'grant_temporary_access':
       case 'remove_temporary_access':
         throw new OperationError('Temporary access arrives in Sprint 3');

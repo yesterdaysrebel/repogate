@@ -58,6 +58,8 @@ interface Pending {
 
 export const CREATE_REPOSITORY_FORM = 'create_repository';
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
+const TEAM_SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const TEMPLATE = /^([A-Za-z0-9-]{1,39}\/)?[A-Za-z0-9._-]{1,100}$/;
 
 const HELP: MessageContent = {
   title: 'RepoGate commands',
@@ -85,6 +87,8 @@ export class RequestFlow {
       newId?: () => string;
       /** Handles `/repogate link`; without it, linking is not offered. */
       linker?: { start(context: ChatContext): Promise<void> };
+      /** Checks whether a repository name is taken, while the form is open. */
+      repositories?: { exists(name: string): Promise<boolean> };
     },
   ) {
     const { chat } = options;
@@ -128,9 +132,20 @@ export class RequestFlow {
 
     const name = e.values.name?.trim() ?? '';
     const visibility = e.values.visibility ?? '';
+    const team = e.values.team?.trim().toLowerCase() ?? '';
+    const template = e.values.template?.trim() ?? '';
     const errors: Record<string, string> = {};
-    if (!REPO_NAME.test(name)) errors.name = 'Use letters, numbers, dots, hyphens and underscores (up to 100).';
+    if (!REPO_NAME.test(name) || name === '.' || name === '..') errors.name = 'Use letters, numbers, dots, hyphens and underscores (up to 100).';
     if (visibility !== 'private' && visibility !== 'internal') errors.visibility = 'Choose private or internal.';
+    if (!TEAM_SLUG.test(team)) errors.team = 'Enter the team slug, as in the team\'s URL (for example platform-team).';
+    if (template && !TEMPLATE.test(template)) errors.template = 'Enter a template repository as name or owner/name.';
+    if (!errors.name && this.options.repositories) {
+      try {
+        if (await this.options.repositories.exists(name)) errors.name = `${name} already exists. Choose another name.`;
+      } catch (err) {
+        this.options.logger.warn({ err }, 'could not check whether the repository name is taken');
+      }
+    }
     if (Object.keys(errors).length) return { ok: false, errors };
 
     const login = await this.options.identities.githubLogin(e.context.workspaceId, e.context.user.id);
@@ -140,7 +155,7 @@ export class RequestFlow {
     const request: ChangeRequest = {
       id: this.options.newId?.() ?? randomUUID(),
       type: 'create_repository',
-      params: { name, visibility },
+      params: { name, visibility, team, ...(template ? { template } : {}) },
       requester: login,
       ...(reason ? { reason } : {}),
     };
@@ -222,7 +237,12 @@ export class RequestFlow {
       result.status === 'applied'
         ? `Done${result.commitSha ? ` (recorded in commit ${result.commitSha.slice(0, 7)})` : ''}`
         : (result.reason ?? result.status);
-    const content = this.describe(request, result.status, detail);
+    const base = this.describe(request, result.status, detail);
+    const linkFields = [
+      ...(result.links?.repository ? [{ label: 'Repository link', value: result.links.repository }] : []),
+      ...(result.links?.commit ? [{ label: 'Recorded in', value: result.links.commit }] : []),
+    ];
+    const content = linkFields.length ? { ...base, fields: [...(base.fields ?? []), ...linkFields] } : base;
     if (p.approvalMessage) await this.options.chat.updateMessage(p.approvalMessage, content);
     await this.tell(p.requesterChatId, content);
     this.pending.delete(request.id);
@@ -248,6 +268,8 @@ export class RequestFlow {
             { value: 'internal', label: 'Internal' },
           ],
         },
+        { kind: 'text', id: 'team', label: 'Owning team', required: true, maxLength: 100, hint: 'Team slug, as in the team URL. The team gets maintain access.' },
+        { kind: 'text', id: 'template', label: 'Template repository', required: false, maxLength: 140, hint: 'Optional: name or owner/name of a template repository.' },
         { kind: 'text', id: 'reason', label: 'Why', required: false, multiline: true, maxLength: 500 },
       ],
       ...(context.channelId !== undefined && { metadata: context.channelId }),
@@ -258,6 +280,8 @@ export class RequestFlow {
     const fields = [
       { label: 'Repository', value: request.params.name ?? '' },
       { label: 'Visibility', value: request.params.visibility ?? '' },
+      ...(request.params.team ? [{ label: 'Owning team', value: request.params.team }] : []),
+      ...(request.params.template ? [{ label: 'Template', value: request.params.template }] : []),
       { label: 'Requested by', value: request.requester },
       ...(request.reason ? [{ label: 'Why', value: request.reason }] : []),
     ];

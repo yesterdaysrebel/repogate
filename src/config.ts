@@ -21,7 +21,18 @@ const ConfigSchema = z.object({
     /** Fixed branch the agent reads the policy from; never "the default branch" (record 0001). */
     policyBranch: z.string().min(1),
     settingsRepository: z.string().min(1),
+    /** Branch of the settings repository the recorder commits to. */
+    settingsBranch: z.string().min(1),
+    /** Changes access (record 0003): Administration and Members, no Contents. */
+    accessApp: z.object({ appId: z.string().regex(/^\d+$/, 'must be the numeric App ID'), privateKeyFile: z.string().min(1), clientId: z.string().min(1).optional() }),
+    /** Writes the settings repository and reads the policy: Contents only. May be the same app in tests. */
+    settingsApp: z.object({ appId: z.string().regex(/^\d+$/, 'must be the numeric App ID'), privateKeyFile: z.string().min(1) }),
   }),
+  slack: z.object({
+    botToken: z.string().regex(/^xoxb-/, 'must be a bot token (xoxb-…)'),
+    appToken: z.string().regex(/^xapp-/, 'must be an app-level token (xapp-…)'),
+  }),
+  health: z.object({ port: z.coerce.number().int().min(0).max(65535) }),
   policy: z.object({
     /** Path of the policy file in the policy repository. */
     path: z.string().min(1),
@@ -33,13 +44,22 @@ const ConfigSchema = z.object({
 export type Config = z.infer<typeof ConfigSchema>;
 
 /** Where each setting can be given: its environment variable and file key. */
-const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string }> = [
+const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string; optional?: true }> = [
   { path: 'mode', env: 'REPOGATE_MODE', default: 'all-in-one' },
   { path: 'logLevel', env: 'REPOGATE_LOG_LEVEL', default: 'info' },
   { path: 'github.org', env: 'REPOGATE_GITHUB_ORG' },
   { path: 'github.policyRepository', env: 'REPOGATE_POLICY_REPOSITORY' },
   { path: 'github.policyBranch', env: 'REPOGATE_POLICY_BRANCH', default: 'main' },
   { path: 'github.settingsRepository', env: 'REPOGATE_SETTINGS_REPOSITORY' },
+  { path: 'github.settingsBranch', env: 'REPOGATE_SETTINGS_BRANCH', default: 'main' },
+  { path: 'github.accessApp.appId', env: 'REPOGATE_ACCESS_APP_ID' },
+  { path: 'github.accessApp.privateKeyFile', env: 'REPOGATE_ACCESS_APP_PRIVATE_KEY_FILE' },
+  { path: 'github.accessApp.clientId', env: 'REPOGATE_ACCESS_APP_CLIENT_ID', optional: true },
+  { path: 'github.settingsApp.appId', env: 'REPOGATE_SETTINGS_APP_ID' },
+  { path: 'github.settingsApp.privateKeyFile', env: 'REPOGATE_SETTINGS_APP_PRIVATE_KEY_FILE' },
+  { path: 'slack.botToken', env: 'REPOGATE_SLACK_BOT_TOKEN' },
+  { path: 'slack.appToken', env: 'REPOGATE_SLACK_APP_TOKEN' },
+  { path: 'health.port', env: 'REPOGATE_HEALTH_PORT', default: '8080' },
   { path: 'policy.path', env: 'REPOGATE_POLICY_PATH', default: 'policy.yaml' },
   { path: 'policy.allowUnprotected', env: 'REPOGATE_ALLOW_UNPROTECTED_POLICY', default: 'false' },
 ];
@@ -93,6 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const fromEnv = env[s.env];
     const value = fromEnv !== undefined && fromEnv !== '' ? fromEnv : (getPath(file, s.path) ?? s.default);
     if (value === undefined) {
+      if (s.optional) continue;
       problems.push(`Missing required setting ${s.path}: set ${s.env}, or ${s.path} in the config file`);
       continue;
     }

@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { ChatAdapter } from './adapters/chat/index.js';
+import { SlackAdapter } from './adapters/slack/index.js';
+import { Agent } from './agent/agent.js';
+import { GitHubExecutor } from './agent/executor.js';
+import { OctokitOperations, ProtectedTargets } from './agent/operations.js';
+import { StorePolicyCheck } from './agent/policy-check.js';
+import { GitHubRecorder } from './agent/recorder.js';
+import type { Config } from './config.js';
+import { ControlPlane } from './control-plane/control-plane.js';
+import { StoreRequestPolicy } from './control-plane/policy.js';
+import { DeviceFlowLinker } from './core/device-link.js';
+import { InMemoryIdentityLinks, type IdentityLinks } from './core/identity.js';
+import { InMemoryJobQueue } from './core/queue.js';
+import { RequestFlow } from './core/request-flow.js';
+import { installationClient, type GitHubClient } from './github/client.js';
+import { GitHubDirectory } from './github/directory.js';
+import { startHealthServer, type HealthCheck } from './health.js';
+import type { Logger } from './logger.js';
+import { GitHubPolicySource } from './policy/github-source.js';
+import { PolicyStore, type PolicySource } from './policy/store.js';
+
+/** Things a test can replace. Production builds them from the configuration. */
+export interface AppDependencies {
+  chat?: ChatAdapter;
+  accessClient?: GitHubClient;
+  settingsClient?: GitHubClient;
+  policySource?: PolicySource;
+  identities?: IdentityLinks;
+  fetch?: typeof fetch;
+  /** Set to false in tests to skip the HTTP health server. */
+  healthServer?: boolean;
+}
+
+/**
+ * The all-in-one program (record 0001): control plane and agent in one
+ * process, talking only through the job queue.
+ */
+export async function buildApp(config: Config, logger: Logger, deps: AppDependencies = {}) {
+  const { org, policyRepository, policyBranch, settingsRepository, settingsBranch, accessApp, settingsApp } = config.github;
+  const agentLog = logger.child({ part: 'agent' });
+  const cpLog = logger.child({ part: 'control-plane' });
+
+  // --- Agent side: holds the GitHub credentials ---------------------------
+  const key = (file: string) => readFileSync(file, 'utf8');
+  const accessClient = deps.accessClient ?? (await installationClient({ appId: accessApp.appId, privateKey: key(accessApp.privateKeyFile), org, logger: agentLog }));
+  const settingsClient =
+    deps.settingsClient ??
+    (settingsApp.appId === accessApp.appId ? accessClient : await installationClient({ appId: settingsApp.appId, privateKey: key(settingsApp.privateKeyFile), org, logger: agentLog }));
+
+  const directory = new GitHubDirectory({ client: accessClient, org, logger: agentLog });
+  const policySource =
+    deps.policySource ??
+    new GitHubPolicySource({
+      owner: org,
+      repo: policyRepository,
+      branch: policyBranch,
+      path: config.policy.path,
+      token: async () => ((await settingsClient.auth({ type: 'installation' })) as { token: string }).token,
+    });
+  const store = new PolicyStore({ source: policySource, logger: agentLog, allowUnprotected: config.policy.allowUnprotected });
+
+  const protectedTargets = new ProtectedTargets([policyRepository, settingsRepository]);
+  const operations = new OctokitOperations({ client: accessClient, org, protectedTargets });
+  const recorder = new GitHubRecorder({ client: settingsClient, owner: org, repo: settingsRepository, branch: settingsBranch, logger: agentLog });
+  const executor = new GitHubExecutor({
+    operations,
+    recorder,
+    protectedTargets,
+    logger: agentLog,
+    commitUrl: (sha) => `https://github.com/${org}/${settingsRepository}/commit/${sha}`,
+  });
+
+  const queue = new InMemoryJobQueue();
+  const agent = new Agent({ queue, policy: new StorePolicyCheck({ store, directory }), executor, logger: agentLog });
+
+  // --- Control plane: talks to people --------------------------------------
+  const controlPlane = new ControlPlane({ queue, logger: cpLog });
+  const chat = deps.chat ?? new SlackAdapter({ botToken: config.slack.botToken, appToken: config.slack.appToken, logger: cpLog });
+  const identities = deps.identities ?? new InMemoryIdentityLinks();
+  const linker = accessApp.clientId
+    ? new DeviceFlowLinker({ clientId: accessApp.clientId, identities, chat, logger: cpLog, ...(deps.fetch && { fetch: deps.fetch }) })
+    : undefined;
+  const flow = new RequestFlow({
+    chat,
+    identities,
+    policy: new StoreRequestPolicy({ store, directory }),
+    jobs: controlPlane,
+    logger: cpLog,
+    ...(linker && { linker }),
+    // In the all-in-one edition the name check uses the agent's client; Cloud
+    // will ask the agent through the queue.
+    repositories: { exists: (name) => operations.repositoryExists(name) },
+  });
+
+  const checks: HealthCheck[] = [
+    { name: 'policy', check: () => (store.current ? { ok: true, state: `loaded ${store.current.commitSha.slice(0, 7)}` } : { ok: false, state: store.error ?? 'not loaded' }) },
+    ...(chat instanceof SlackAdapter ? [{ name: 'slack', check: () => ({ ok: chat.connectionState === 'connected', state: chat.connectionState }) }] : []),
+  ];
+  let health: Server | undefined;
+
+  return {
+    flow,
+    agent,
+    store,
+    chat,
+    identities,
+    async start() {
+      await store.start(); // refuses an unprotected policy branch (record 0003)
+      if (deps.healthServer !== false) health = await startHealthServer({ port: config.health.port, checks });
+      agent.start();
+      await chat.start();
+      logger.info({ org, policy: policySource.location, policyCommit: store.current?.commitSha, settings: `${org}/${settingsRepository}@${settingsBranch}`, linking: Boolean(linker) }, 'RepoGate started');
+    },
+    async stop() {
+      await chat.stop().catch(() => undefined);
+      await flow.idle();
+      controlPlane.close();
+      await queue.close();
+      await agent.stop();
+      store.stop();
+      health?.close();
+    },
+  };
+}

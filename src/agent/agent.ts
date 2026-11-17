@@ -12,7 +12,7 @@ export interface PolicyCheck {
 
 /** Applies an allowed job: commit to the settings repository, then call GitHub (record 0002). */
 export interface JobExecutor {
-  execute(job: Job): Promise<{ commitSha?: string }>;
+  execute(job: Job): Promise<{ commitSha?: string; links?: Readonly<Record<string, string>> }>;
 }
 
 /** Until the policy engine exists (S1-06), the agent refuses everything. */
@@ -72,11 +72,15 @@ export class Agent {
     } else {
       const decision = await this.options.policy.check(job);
       if (!decision.allowed) {
+        // The control plane let this through, but the agent's own reading of
+        // the policy does not (record 0001). Worth a warning: either the two
+        // policies differ for a moment, or the job did not come from RepoGate.
+        log.warn({ requester: job.requester, approver: job.approver, policyCommitSeen: job.policyCommitSeen, reason: decision.reason }, "job refused by the agent's own policy check");
         result = this.result(job, 'refused', decision.reason);
       } else {
         try {
-          const { commitSha } = await this.options.executor.execute(job);
-          result = this.result(job, 'applied', undefined, commitSha);
+          const { commitSha, links } = await this.options.executor.execute(job);
+          result = { ...this.result(job, 'applied', undefined, commitSha), ...(links && { links }) };
         } catch (e) {
           result = this.result(job, 'failed', (e as Error).message);
         }

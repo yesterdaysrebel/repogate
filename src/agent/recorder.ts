@@ -118,7 +118,17 @@ export class GitHubRecorder implements Recorder {
             const existing = await read(path);
             // Already described (for example by a person): leave it as it is.
             if (existing !== undefined) return [];
-            return [{ path, content: newRepositoryFile({ name: String(p.name), visibility: String(p.visibility), ...(typeof p.description === 'string' && { description: p.description }) }) }];
+            return [
+              {
+                path,
+                content: newRepositoryFile({
+                  name: String(p.name),
+                  visibility: String(p.visibility),
+                  ...(typeof p.description === 'string' && { description: p.description }),
+                  ...(typeof p.team === 'string' && p.team && { team: p.team }),
+                }),
+              },
+            ];
           },
         };
       default:

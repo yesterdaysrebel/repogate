@@ -100,7 +100,7 @@ describe('GitHubExecutor', () => {
 
   it('records first, then applies, and returns the commit', async () => {
     const s = setup();
-    expect(await s.executor.execute(job({ name: 'billing', visibility: 'private' }))).toEqual({ commitSha: 'c0ffee1234' });
+    expect(await s.executor.execute(job({ name: 'billing', visibility: 'private' }))).toEqual({ commitSha: 'c0ffee1234', links: { repository: 'https://github.com/acme/billing' } });
     expect(s.order).toEqual(['record', 'apply']);
     expect(s.gh.repos.has('billing')).toBe(true);
   });
