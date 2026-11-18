@@ -49,6 +49,8 @@ export interface JobResult {
   readonly reason?: string;
   /** Commit in the settings repository that records the change. */
   readonly commitSha?: string;
+  /** Links worth showing people, for example `repository` and `commit`. */
+  readonly links?: Readonly<Record<string, string>>;
   readonly finishedAt: string;
 }
 

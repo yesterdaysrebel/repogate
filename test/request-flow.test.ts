@@ -37,7 +37,7 @@ function setup(verdict: RequestVerdict, opts: { approvers?: string[]; result?: P
 
 const approvalNeeded: RequestVerdict = { allowed: true, approval: 'required', approverGroup: 'platform', approverDestination: APPROVERS };
 
-async function askForRepo(s: ReturnType<typeof setup>, values = { name: 'payments-api', visibility: 'private', reason: 'new service' }) {
+async function askForRepo(s: ReturnType<typeof setup>, values: Record<string, string> = { name: 'payments-api', visibility: 'private', team: 'payments', reason: 'new service' }) {
   await s.chat.runCommand('U-ALICE', 'repo');
   const response = await s.chat.submitForm('U-ALICE', values);
   await s.flow.idle();
@@ -56,7 +56,7 @@ describe('request flow through the fake chat adapter', () => {
     expect(await askForRepo(s)).toEqual({ ok: true });
 
     // The form described its fields in chat-neutral terms.
-    expect(s.chat.openForms[0]?.form.fields.map((f) => f.id)).toEqual(['name', 'visibility', 'reason']);
+    expect(s.chat.openForms[0]?.form.fields.map((f) => f.id)).toEqual(['name', 'visibility', 'team', 'template', 'reason']);
 
     // Approvers got a message with buttons; Alice was told she is waiting.
     const [approval] = s.chat.messagesTo(APPROVERS);
@@ -68,7 +68,7 @@ describe('request flow through the fake chat adapter', () => {
     await s.flow.idle();
 
     expect(s.submitted).toHaveLength(1);
-    expect(s.submitted[0]).toMatchObject({ id: 'req-1', type: 'create_repository', requester: 'alice', approver: 'bob', params: { name: 'payments-api', visibility: 'private' } });
+    expect(s.submitted[0]).toMatchObject({ id: 'req-1', type: 'create_repository', requester: 'alice', approver: 'bob', params: { name: 'payments-api', visibility: 'private', team: 'payments' } });
     expect(approval?.history.map((c) => c.status)).toEqual(['pending', 'approved', 'applied']);
     expect(approval?.request).toBeUndefined(); // buttons removed
     expect(s.chat.messagesTo(ALICE).at(-1)?.content).toMatchObject({ status: 'applied', text: 'Done (recorded in commit abcdef1)' });
@@ -114,10 +114,15 @@ describe('request flow through the fake chat adapter', () => {
   });
 
   it('shows field errors and keeps the form open for bad input', async () => {
-    const response = await askForRepo(s, { name: 'bad name!', visibility: 'public', reason: '' });
+    const response = await askForRepo(s, { name: 'bad name!', visibility: 'public', team: 'Not A Slug', template: 'a/b/c' });
     expect(response).toEqual({
       ok: false,
-      errors: { name: 'Use letters, numbers, dots, hyphens and underscores (up to 100).', visibility: 'Choose private or internal.' },
+      errors: {
+        name: 'Use letters, numbers, dots, hyphens and underscores (up to 100).',
+        visibility: 'Choose private or internal.',
+        team: "Enter the team slug, as in the team's URL (for example platform-team).",
+        template: 'Enter a template repository as name or owner/name.',
+      },
     });
     expect(s.chat.messagesTo(APPROVERS)).toHaveLength(0);
   });
@@ -131,6 +136,35 @@ describe('request flow through the fake chat adapter', () => {
     await s.flow.idle();
     expect(s.chat.messagesTo(APPROVERS)[0]?.content).toMatchObject({ status: 'refused', text: 'Not allowed by policy commit 1a2b3c' });
     expect(s.chat.messagesTo(ALICE).at(-1)?.content.status).toBe('refused');
+  });
+});
+
+describe('repository name check while the form is open', () => {
+  it('shows an error next to the name when the repository exists', async () => {
+    const chat = new FakeChatAdapter();
+    const identities = new InMemoryIdentityLinks();
+    await identities.link('W-TEST', 'U-ALICE', 'alice');
+    const flow = new RequestFlow({
+      chat,
+      identities,
+      logger: captureLogger().logger,
+      repositories: { exists: async (n) => n === 'taken' },
+      jobs: { submit: async () => Promise.reject(new Error('unused')) },
+      policy: { evaluate: async () => ({ allowed: true, approval: 'none' }), canApprove: async () => false },
+    });
+    await chat.runCommand('U-ALICE', 'create-repo');
+    expect(await chat.submitForm('U-ALICE', { name: 'taken', visibility: 'private', team: 'core' })).toEqual({ ok: false, errors: { name: 'taken already exists. Choose another name.' } });
+    await flow.idle();
+  });
+
+  it('shows the repository and commit links in the confirmation', async () => {
+    const s = setup({ allowed: true, approval: 'none' }, { result: { links: { repository: 'https://github.com/acme/payments-api', commit: 'https://github.com/acme/admin/commit/abc' } } });
+    await s.identities.link('W-TEST', 'U-ALICE', 'alice');
+    await askForRepo(s);
+    const fields = s.chat.messagesTo(ALICE).at(-1)?.content.fields ?? [];
+    expect(fields).toContainEqual({ label: 'Repository link', value: 'https://github.com/acme/payments-api' });
+    expect(fields).toContainEqual({ label: 'Recorded in', value: 'https://github.com/acme/admin/commit/abc' });
+    expect(fields).toContainEqual({ label: 'Owning team', value: 'payments' });
   });
 });
 
@@ -191,7 +225,7 @@ describe('whole path with the real control plane, queue and agent', () => {
     agent.start();
     try {
       await chat.runCommand('U-ALICE', 'repo');
-      await chat.submitForm('U-ALICE', { name: 'billing', visibility: 'internal' });
+      await chat.submitForm('U-ALICE', { name: 'billing', visibility: 'internal', team: 'billing-team' });
       await flow.idle();
       await chat.click('U-BOB', 'req-9', 'approve');
       await flow.idle();

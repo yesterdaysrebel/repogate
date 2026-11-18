@@ -99,7 +99,7 @@ describe('evaluate', () => {
     const v = evaluate(policy, { action: 'create_repository', requester: alice, visibility: 'public' });
     expect(v.allowed).toBe(false);
     if (v.allowed) return;
-    expect(v.reason).toBe('No rule allows create a public repository: visibility public is not one of private, internal');
+    expect(v.reason).toBe('No rule allows a new public repository: visibility public is not one of private, internal');
     expect(v.neededRule).toBe('- action: create_repository\n  who: { github_team: engineering }\n  visibility: [public]\n  approver: <group>');
   });
 

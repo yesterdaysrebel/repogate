@@ -15,7 +15,7 @@ export interface GitHubOperations {
   deleteRepository(name: string): Promise<{ outcome: 'deleted' | 'not_found' }>;
   addCollaborator(input: { repository: string; username: string; permission: string }): Promise<never>;
   addTeamMember(input: { team: string; username: string }): Promise<never>;
-  grantTeamRepository(input: { team: string; repository: string; permission: string }): Promise<never>;
+  grantTeamRepository(input: { team: string; repository: string; permission: TeamPermission }): Promise<{ outcome: 'granted' }>;
   archiveRepository(input: { repository: string }): Promise<never>;
 }
 
@@ -23,7 +23,11 @@ export interface CreateRepositoryInput {
   readonly name: string;
   readonly visibility: 'private' | 'internal' | 'public';
   readonly description?: string;
+  /** Template repository, `repo` (same organization) or `owner/repo`. */
+  readonly template?: string;
 }
+
+export type TeamPermission = 'pull' | 'triage' | 'push' | 'maintain' | 'admin';
 
 /** The request cannot succeed as asked; retrying will not help. */
 export class OperationError extends Error {
@@ -60,6 +64,11 @@ export class OctokitOperations implements GitHubOperations {
     private readonly options: { client: GitHubClient; org: string; protectedTargets: ProtectedTargets },
   ) {}
 
+  /** Whether a repository with this name exists (used to check names while the form is open). */
+  async repositoryExists(name: string): Promise<boolean> {
+    return (await this.getRepository(name)) !== undefined;
+  }
+
   private async getRepository(name: string) {
     try {
       const { data } = await this.options.client.request('GET /repos/{owner}/{repo}', { owner: this.options.org, repo: name });
@@ -82,6 +91,22 @@ export class OctokitOperations implements GitHubOperations {
     const existing = await this.getRepository(input.name);
     if (existing) return this.sameOrConflict(existing, input);
     try {
+      if (input.template) {
+        const [owner, repo] = input.template.includes('/') ? input.template.split('/', 2) : [this.options.org, input.template];
+        const { data } = await this.options.client.request('POST /repos/{template_owner}/{template_repo}/generate', {
+          template_owner: owner!,
+          template_repo: repo!,
+          owner: this.options.org,
+          name: input.name,
+          private: input.visibility !== 'public',
+          ...(input.description !== undefined && { description: input.description }),
+        });
+        // Generating from a template only knows private or public; set internal afterwards.
+        if (input.visibility === 'internal') {
+          await this.options.client.request('PATCH /repos/{owner}/{repo}', { owner: this.options.org, repo: input.name, visibility: 'internal' as 'private' });
+        }
+        return { outcome: 'created' as const, url: data.html_url };
+      }
       const { data } = await this.options.client.request('POST /orgs/{org}/repos', {
         org: this.options.org,
         name: input.name,
@@ -120,8 +145,22 @@ export class OctokitOperations implements GitHubOperations {
   async addTeamMember(): Promise<never> {
     throw new NotImplementedError('Adding a team member');
   }
-  async grantTeamRepository(): Promise<never> {
-    throw new NotImplementedError('Giving a team access');
+  /** Idempotent: GitHub answers 204 whether or not the team already had this permission (spike S3 case 5). */
+  async grantTeamRepository(input: { team: string; repository: string; permission: TeamPermission }) {
+    this.options.protectedTargets.assertAllowed(input.repository);
+    try {
+      await this.options.client.request('PUT /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}', {
+        org: this.options.org,
+        team_slug: input.team,
+        owner: this.options.org,
+        repo: input.repository,
+        permission: input.permission,
+      });
+      return { outcome: 'granted' as const };
+    } catch (e) {
+      if (isStatus(e, 404)) throw new OperationError(`Team ${input.team} or repository ${input.repository} was not found`);
+      throw e;
+    }
   }
   async archiveRepository(): Promise<never> {
     throw new NotImplementedError('Archiving a repository');

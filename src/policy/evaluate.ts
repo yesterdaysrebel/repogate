@@ -60,7 +60,7 @@ export function formatDuration(ms: number): string {
 function describe(req: PolicyRequest): string {
   switch (req.action) {
     case 'create_repository':
-      return `create a ${req.visibility ?? ''} repository`.replace('  ', ' ');
+      return `a new ${req.visibility ?? ''} repository`.replace('  ', ' ');
     case 'archive_repository':
       return `archive ${req.repository ?? 'a repository'}`;
     case 'repository_access':

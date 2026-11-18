@@ -23,6 +23,11 @@ export class FakeGitHub {
   readonly repos = new Map<string, FakeRepo>();
   readonly requests: Array<{ method: string; path: string; authorization: string | null }> = [];
   readonly failures: FakeFailure[] = [];
+  /** Team slug → repository name → permission. */
+  readonly teamAccess = new Map<string, Map<string, string>>();
+  /** GitHub login → team slugs, for the GraphQL team lookup. */
+  readonly teamsOf = new Map<string, string[]>();
+  readonly teams = new Set<string>();
   token = 'ghs_FAKE_INSTALLATION_TOKEN_123';
 
   constructor(readonly org = 'acme') {}
@@ -65,6 +70,20 @@ export class FakeGitHub {
       const repo: FakeRepo = { name: body.name, visibility: body.visibility ?? 'private' };
       this.repos.set(body.name.toLowerCase(), repo);
       return this.json(201, this.repoJson(repo));
+    }
+    if (method === 'POST' && path === '/graphql') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { variables: { login: string } };
+      const slugs = this.teamsOf.get(body.variables.login.toLowerCase()) ?? [];
+      return this.json(200, { data: { organization: { teams: { nodes: slugs.map((slug) => ({ slug })), pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    }
+    const teamRepo = path.match(new RegExp(`^/orgs/${org}/teams/([^/]+)/repos/${org}/([^/]+)$`));
+    if (method === 'PUT' && teamRepo) {
+      const [, team, repo] = teamRepo as unknown as [string, string, string];
+      if (!this.teams.has(team) || !this.repos.has(repo.toLowerCase())) return this.json(404, { message: 'Not Found' });
+      const body = JSON.parse(String(init?.body ?? '{}')) as { permission?: string };
+      if (!this.teamAccess.has(team)) this.teamAccess.set(team, new Map());
+      this.teamAccess.get(team)!.set(repo.toLowerCase(), body.permission ?? 'pull');
+      return new Response(null, { status: 204 });
     }
     const m = path.match(new RegExp(`^/repos/${org}/([^/]+)$`));
     if (m) {
