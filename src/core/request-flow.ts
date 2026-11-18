@@ -34,8 +34,12 @@ export type RequestVerdict =
       readonly approval: 'required';
       /** Name of the approver group, shown to people. */
       readonly approverGroup: string;
-      /** Where the approval message goes. */
-      readonly approverDestination: Destination;
+      /**
+       * Where approval messages go: each approver's own app chat (record
+       * 0004), plus an approvals channel if one is configured. Never the
+       * requester. Empty means nobody can approve yet.
+       */
+      readonly approverDestinations: readonly Destination[];
     };
 
 export interface RequestPolicy {
@@ -50,6 +54,21 @@ export interface JobSubmitter {
 }
 
 export const CREATE_REPOSITORY_FORM = 'create_repository';
+export const DENY_NOTE_FORM = 'deny_note';
+/** Roles whose approval must be re-confirmed with GitHub (threat model T4). */
+const HIGH_RISK_ROLES = new Set(['admin', 'maintain']);
+const DEFAULT_APPROVAL_TIMEOUT_MS = 24 * 3_600_000;
+
+function describeDuration(ms: number): string {
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return ms >= 3_600_000 ? unit(Math.round(ms / 3_600_000), 'hour') : unit(Math.round(ms / 60_000), 'minute');
+}
+
+/** Re-confirms a person's GitHub identity at the moment it matters (device flow). */
+export interface IdentityVerifier {
+  /** Resolves with the GitHub login the person just proved, or undefined if they did not finish. */
+  verify(context: ChatContext, purpose: string): Promise<string | undefined>;
+}
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 const TEAM_SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const TEMPLATE = /^([A-Za-z0-9-]{1,39}\/)?[A-Za-z0-9._-]{1,100}$/;
@@ -84,6 +103,11 @@ export class RequestFlow {
       repositories?: { exists(name: string): Promise<boolean> };
       /** Requests waiting for a decision; SQLite in production, so they survive a restart (record 0005). */
       pending?: PendingStore;
+      /** Re-confirms approvers of high-risk requests with GitHub; without it, those approvals are refused. */
+      verifier?: IdentityVerifier;
+      /** Undecided requests expire after this long (default 24 hours). */
+      approvalTimeoutMs?: number;
+      now?: () => Date;
     },
   ) {
     this.pending = options.pending ?? new InMemoryPendingStore();
@@ -91,6 +115,31 @@ export class RequestFlow {
     chat.onCommand((e) => this.onCommand(e));
     chat.onFormSubmit((e) => this.onFormSubmit(e));
     chat.onDecision((e) => this.onDecision(e));
+  }
+
+  private now(): Date {
+    return this.options.now?.() ?? new Date();
+  }
+
+  /**
+   * Expires requests nobody decided in time: tells the requester, updates the
+   * approvers' messages and records the expiry in git. Call periodically.
+   */
+  async expireOverdue(): Promise<number> {
+    const limit = this.options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+    const cutoff = this.now().getTime() - limit;
+    let expired = 0;
+    for (const p of await this.pending.list()) {
+      if (p.state !== 'waiting' || Date.parse(p.createdAt) > cutoff) continue;
+      if (!(await this.pending.decide(p.request.id))) continue; // decided meanwhile
+      expired++;
+      const text = `Nobody decided within ${describeDuration(limit)}. Ask again if it is still needed.`;
+      await this.updateAll(p, this.describe(p.request, 'expired', text));
+      await this.tell(p.requesterChatId, this.describe(p.request, 'expired', text));
+      await this.recordDecision(p, 'expired', undefined, undefined);
+      await this.pending.delete(p.request.id);
+    }
+    return expired;
   }
 
   /** Resolves when all work started by events so far has finished. For tests and shutdown. */
@@ -124,6 +173,10 @@ export class RequestFlow {
   }
 
   private async onFormSubmit(e: FormSubmitEvent): Promise<FormResponse> {
+    if (e.formId === DENY_NOTE_FORM) {
+      this.track(this.decide(e.context, e.metadata ?? '', 'deny', e.values.note?.trim() || undefined));
+      return { ok: true };
+    }
     if (e.formId !== CREATE_REPOSITORY_FORM) return { ok: false, errors: { _form: 'Unknown form' } };
 
     const name = e.values.name?.trim() ?? '';
@@ -161,36 +214,75 @@ export class RequestFlow {
   }
 
   private async onDecision(e: DecisionEvent): Promise<void> {
-    const p = await this.pending.get(e.requestId);
-    if (!p || p.state !== 'waiting') {
-      await this.tell(e.context.user.id, { title: 'This request has already been decided.', status: 'info' });
+    // Deny asks for an optional note first, when the chat app can show a form.
+    if (e.decision === 'deny' && e.trigger) {
+      const p = await this.pending.get(e.requestId);
+      if (!p || p.state !== 'waiting') return this.alreadyDecided(e.context.user.id, p);
+      await this.options.chat.openForm(e.trigger, {
+        id: DENY_NOTE_FORM,
+        title: 'Deny request',
+        submitLabel: 'Deny',
+        metadata: e.requestId,
+        fields: [{ kind: 'text', id: 'note', label: 'Note for the requester', required: false, multiline: true, maxLength: 500 }],
+      });
       return;
     }
-    const approver = await this.loginOrPrompt(e.context);
+    await this.decide(e.context, e.requestId, e.decision, undefined);
+  }
+
+  /** Checks who is deciding, then records the first decision only. */
+  private async decide(context: ChatContext, requestId: string, decision: 'approve' | 'deny', note: string | undefined): Promise<void> {
+    const p = await this.pending.get(requestId);
+    if (!p || p.state !== 'waiting') return this.alreadyDecided(context.user.id, p);
+    const approver = await this.loginOrPrompt(context);
     if (!approver) return;
-    if (approver === p.request.requester) {
-      await this.tell(e.context.user.id, { title: 'You cannot decide your own request.', status: 'refused' });
+    if (approver.toLowerCase() === p.request.requester.toLowerCase()) {
+      await this.tell(context.user.id, { title: 'You cannot decide your own request.', status: 'refused' });
       return;
     }
     if (!(await this.options.policy.canApprove(approver, p.request))) {
-      await this.tell(e.context.user.id, { title: 'You are not an approver for this request.', status: 'refused' });
+      await this.tell(context.user.id, { title: 'You are not an approver for this request.', status: 'refused' });
       return;
     }
-    // Atomic: if two approvers click at once, only one decision counts.
-    if (!(await this.pending.decide(p.request.id))) {
-      await this.tell(e.context.user.id, { title: 'This request has already been decided.', status: 'info' });
-      return;
-    }
-    const message = p.approvalMessage ?? e.message;
 
-    if (e.decision === 'deny') {
-      await this.options.chat.updateMessage(message, this.describe(p.request, 'denied', `Denied by ${approver}`));
-      await this.tell(p.requesterChatId, this.describe(p.request, 'denied', `Denied by ${approver}`));
-      await this.pending.delete(p.request.id);
+    // Threat model T4: a hijacked chat account must not be enough to approve
+    // admin or maintain. The approver proves their GitHub account now.
+    if (decision === 'approve' && HIGH_RISK_ROLES.has(p.request.params.role ?? '')) {
+      if (!this.options.verifier) {
+        await this.tell(context.user.id, { title: 'This approval needs GitHub confirmation, which is not set up.', text: 'Ask your RepoGate administrator to enable device flow.', status: 'refused' });
+        return;
+      }
+      const proved = await this.options.verifier.verify(context, `approve ${p.request.params.role} access`);
+      if (!proved) {
+        await this.tell(context.user.id, { title: 'Approval not confirmed with GitHub', text: 'The request is still waiting. Click Approve again to retry.', status: 'info' });
+        return;
+      }
+      if (proved.toLowerCase() !== approver.toLowerCase()) {
+        this.options.logger.warn({ requestId, linked: approver, proved }, 'approver confirmed a different GitHub account');
+        await this.tell(context.user.id, { title: 'Approval refused', text: `You confirmed GitHub account ${proved}, but this chat account is linked to ${approver}.`, status: 'refused' });
+        return;
+      }
+    }
+
+    // Atomic: if two approvers click at once, only one decision counts.
+    if (!(await this.pending.decide(requestId))) return this.alreadyDecided(context.user.id, await this.pending.get(requestId));
+    const decided: PendingRequest = { ...p, state: 'decided', decidedBy: approver };
+    await this.pending.put(decided);
+
+    if (decision === 'deny') {
+      const text = `Denied by ${approver}${note ? `: ${note}` : ''}`;
+      await this.updateAll(decided, this.describe(p.request, 'denied', text));
+      await this.tell(p.requesterChatId, this.describe(p.request, 'denied', text));
+      await this.recordDecision(decided, 'denied', approver, note);
+      await this.pending.delete(requestId);
       return;
     }
-    await this.options.chat.updateMessage(message, this.describe(p.request, 'approved', `Approved by ${approver}`));
-    this.track(this.run(p, approver));
+    await this.updateAll(decided, this.describe(p.request, 'approved', `Approved by ${approver}`));
+    await this.run(decided, approver);
+  }
+
+  private async alreadyDecided(chatUserId: string, p: PendingRequest | undefined): Promise<void> {
+    await this.tell(chatUserId, { title: p?.decidedBy ? `This request has already been decided by ${p.decidedBy}.` : 'This request has already been decided.', status: 'info' });
   }
 
   // --- Steps ---------------------------------------------------------------
@@ -201,19 +293,31 @@ export class RequestFlow {
       await this.tell(requesterChatId, this.describe(request, 'refused', verdict.reason));
       return;
     }
-    const createdAt = new Date().toISOString();
+    const createdAt = this.now().toISOString();
     if (verdict.approval === 'none') {
       const p: PendingRequest = { request, requesterChatId, state: 'decided', createdAt };
       await this.pending.put(p);
       await this.run(p, undefined);
       return;
     }
-    const approvalMessage = await this.options.chat.postDecision(
-      verdict.approverDestination,
-      this.describe(request, 'pending', `Needs approval from ${verdict.approverGroup}`),
-      { requestId: request.id },
-    );
-    await this.pending.put({ request, requesterChatId, approvalMessage, state: 'waiting', createdAt });
+    if (verdict.approverDestinations.length === 0) {
+      await this.tell(requesterChatId, this.describe(request, 'refused', `Nobody in ${verdict.approverGroup} can approve yet: they need to run /repogate link first.`));
+      return;
+    }
+    const content = this.describe(request, 'pending', `Needs approval from ${verdict.approverGroup}`);
+    const approvalMessages = [];
+    for (const destination of verdict.approverDestinations) {
+      try {
+        approvalMessages.push(await this.options.chat.postDecision(destination, content, { requestId: request.id }));
+      } catch (e) {
+        this.options.logger.warn({ requestId: request.id, destination, err: e }, 'could not send an approval request');
+      }
+    }
+    if (approvalMessages.length === 0) {
+      await this.tell(requesterChatId, this.describe(request, 'failed', 'RepoGate could not reach any approver. Please try again later.'));
+      return;
+    }
+    await this.pending.put({ request, requesterChatId, approvalMessages, state: 'waiting', createdAt });
     await this.tell(requesterChatId, this.describe(request, 'pending', `Waiting for ${verdict.approverGroup} to approve`));
   }
 
@@ -244,7 +348,7 @@ export class RequestFlow {
       ...(result.links?.commit ? [{ label: 'Recorded in', value: result.links.commit }] : []),
     ];
     const content = linkFields.length ? { ...base, fields: [...(base.fields ?? []), ...linkFields] } : base;
-    if (p.approvalMessage) await this.options.chat.updateMessage(p.approvalMessage, content);
+    await this.updateAll(p, content);
     await this.tell(p.requesterChatId, content);
     await this.pending.delete(request.id);
   }
@@ -299,6 +403,45 @@ export class RequestFlow {
       });
     }
     return login;
+  }
+
+  /** Updates every approver's copy of the approval message. */
+  private async updateAll(p: PendingRequest, content: MessageContent): Promise<void> {
+    for (const ref of p.approvalMessages ?? []) {
+      await this.options.chat.updateMessage(ref, content).catch((e: unknown) => this.options.logger.warn({ err: e, ref }, 'could not update an approval message'));
+    }
+  }
+
+  /**
+   * Records a denial or expiry as an audit commit. Only the agent can commit,
+   * so it goes as an audit-only job; approvals are recorded in the change's
+   * own commit. A failure is logged, not shown: the decision already stands.
+   */
+  private async recordDecision(p: PendingRequest, decision: 'denied' | 'expired', by: string | undefined, note: string | undefined): Promise<void> {
+    const job = newJob(
+      {
+        id: `decision-${p.request.id}`,
+        idempotencyKey: `decision-${p.request.id}`,
+        type: 'record_decision',
+        params: {
+          decision,
+          request_id: p.request.id,
+          request_type: p.request.type,
+          ...p.request.params,
+          ...(by !== undefined && { decided_by: by }),
+          ...(note !== undefined && { note }),
+          ...(p.request.reason !== undefined && { reason: p.request.reason }),
+        },
+        requester: p.request.requester,
+      },
+      this.now(),
+    );
+    try {
+      const result = await this.options.jobs.submit(job);
+      if (result.status !== 'applied') this.options.logger.error({ requestId: p.request.id, result }, 'decision not recorded in git');
+    } catch (e) {
+      this.options.logger.error({ requestId: p.request.id, err: e }, 'decision not recorded in git');
+    }
   }
 
   private async tell(chatUserId: string, content: MessageContent): Promise<void> {

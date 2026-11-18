@@ -12,6 +12,8 @@ export const JOB_TYPES = [
   'archive_repository',
   'grant_temporary_access',
   'remove_temporary_access',
+  /** Audit only: records a denial or an expiry as a commit; changes nothing on GitHub. */
+  'record_decision',
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];

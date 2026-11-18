@@ -33,6 +33,8 @@ const MIGRATIONS: readonly string[] = [
      data       TEXT NOT NULL,
      created_at TEXT NOT NULL
    );`,
+  // 2: find approvers' chat accounts from their GitHub login.
+  `CREATE INDEX identity_links_login ON identity_links (github_login COLLATE NOCASE);`,
 ];
 
 export class SqliteStore {
@@ -75,7 +77,11 @@ export class SqliteStore {
       `INSERT INTO identity_links (workspace_id, chat_user_id, github_login, linked_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (workspace_id, chat_user_id) DO UPDATE SET github_login = excluded.github_login, linked_at = excluded.linked_at`,
     );
+    const byLogin = this.db.prepare('SELECT workspace_id, chat_user_id FROM identity_links WHERE github_login = ? COLLATE NOCASE');
     return {
+      async chatUsers(githubLogin) {
+        return (byLogin.all(githubLogin) as Array<{ workspace_id: string; chat_user_id: string }>).map((r) => ({ workspaceId: r.workspace_id, chatUserId: r.chat_user_id }));
+      },
       async githubLogin(workspaceId, chatUserId) {
         const row = get.get(workspaceId, chatUserId) as { github_login: string } | undefined;
         return row?.github_login;

@@ -53,7 +53,7 @@ describe('/repogate link (device flow)', () => {
     await s.chat.runCommand('U-ALICE', 'link');
     await s.linker.idle();
     expect(await s.identities.githubLogin('W-TEST', 'U-ALICE')).toBeUndefined();
-    expect(s.chat.messagesTo(DM).at(-1)?.content.title).toBe('Linking cancelled');
+    expect(s.chat.messagesTo(DM).at(-1)?.content.title).toBe('Cancelled');
   });
 
   it('does not start a second link while one is in progress', async () => {

@@ -106,6 +106,9 @@ export class GitHubExecutor implements JobExecutor {
         return { outcome: (await operations.grantTeamRepository({ team: String(p.team), repository: String(p.repository), permission: String(p.role) as 'push' })).outcome };
       case 'archive_repository':
         return { outcome: await operations.archiveRepository({ repository: String(p.repository) }) };
+      case 'record_decision':
+        // The audit commit is the whole job.
+        return { outcome: 'recorded' };
       case 'grant_temporary_access':
       case 'remove_temporary_access':
         throw new OperationError('Temporary access arrives in Sprint 3');

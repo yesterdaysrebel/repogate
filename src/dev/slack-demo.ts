@@ -39,7 +39,7 @@ new RequestFlow({
   linker,
   logger,
   policy: {
-    evaluate: async () => ({ allowed: true, approval: 'required', approverGroup: 'demo approvers', approverDestination: { kind: 'channel', id: approverChannel } }),
+    evaluate: async () => ({ allowed: true, approval: 'required', approverGroup: 'demo approvers', approverDestinations: [{ kind: 'channel', id: approverChannel }] }),
     canApprove: async () => true,
   },
   jobs: {

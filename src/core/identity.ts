@@ -6,6 +6,8 @@
 export interface IdentityLinks {
   githubLogin(workspaceId: string, chatUserId: string): Promise<string | undefined>;
   link(workspaceId: string, chatUserId: string, githubLogin: string): Promise<void>;
+  /** Chat users linked to a GitHub login (case-insensitive), to reach approvers. */
+  chatUsers(githubLogin: string): Promise<Array<{ workspaceId: string; chatUserId: string }>>;
 }
 
 export class InMemoryIdentityLinks implements IdentityLinks {
@@ -17,5 +19,15 @@ export class InMemoryIdentityLinks implements IdentityLinks {
 
   async link(workspaceId: string, chatUserId: string, githubLogin: string): Promise<void> {
     this.links.set(`${workspaceId}/${chatUserId}`, githubLogin);
+  }
+
+  async chatUsers(githubLogin: string): Promise<Array<{ workspaceId: string; chatUserId: string }>> {
+    const out: Array<{ workspaceId: string; chatUserId: string }> = [];
+    for (const [key, login] of this.links) {
+      if (login.toLowerCase() !== githubLogin.toLowerCase()) continue;
+      const [workspaceId = '', chatUserId = ''] = key.split('/');
+      out.push({ workspaceId, chatUserId });
+    }
+    return out;
   }
 }

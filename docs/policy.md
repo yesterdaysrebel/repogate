@@ -64,6 +64,16 @@ Repository and team patterns may use `*` (for example `svc-*`). `"*"` alone mean
 3. **Nobody can approve their own request**, even if they are in the approver group.
 4. An approver must be in the rule's approver group, checked against GitHub at the time of the click.
 
+### How approvals reach people
+
+- When a rule names an approver group, RepoGate looks up the group's members on GitHub (team members, or the listed logins) and sends the request to **each member's own RepoGate chat**. The requester is never asked, even if they are in the group. Set `REPOGATE_APPROVAL_CHANNEL` to post it to a channel as well.
+- Only approvers who have linked their account (`/repogate link`) can be reached. If none has, the request is refused at once and the requester is told who needs to link.
+- **The first decision counts.** Everyone else's copy of the message updates, and a later click is told who decided.
+- **Deny** asks for an optional note, which the requester receives.
+- **Admin and maintain** approvals need the approver to re-confirm with GitHub (a device-flow code) at the moment they approve. If they confirm a different GitHub account from the one linked to their chat account, the approval is refused.
+- A request nobody decides **expires after 24 hours** (`REPOGATE_APPROVAL_TIMEOUT`, for example `8h`), and the requester is told.
+- Approvals are recorded in the commit that makes the change. Denials and expiries are recorded as their own audit commits.
+
 ### Emergency access
 
 Emergency requests skip the rules and approval, within the caps in `emergency`:

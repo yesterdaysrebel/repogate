@@ -12,7 +12,7 @@ const result = (key: string, finishedAt: string): JobResult => ({ jobId: `j-${ke
 const pending = (id: string, state: PendingRequest['state'] = 'waiting'): PendingRequest => ({
   request: { id, type: 'create_repository', params: { name: id, visibility: 'private' }, requester: 'alice' },
   requesterChatId: 'U-ALICE',
-  approvalMessage: { destination: { kind: 'user', id: 'U-BOB' }, id: 'D1|1.2' },
+  approvalMessages: [{ destination: { kind: 'user', id: 'U-BOB' }, id: 'D1|1.2' }],
   state,
   createdAt: new Date().toISOString(),
 });
@@ -35,8 +35,16 @@ describe('SqliteStore survives a restart', () => {
 
   it('runs migrations once and records the schema version', () => {
     const path = file();
-    expect(new SqliteStore(path).version).toBe(1);
-    expect(new SqliteStore(path).version).toBe(1);
+    expect(new SqliteStore(path).version).toBe(2);
+    expect(new SqliteStore(path).version).toBe(2);
+  });
+
+  it('finds chat users from a GitHub login, ignoring case', async () => {
+    const ids = new SqliteStore(':memory:').identities();
+    await ids.link('W1', 'U-BOB', 'Bob');
+    await ids.link('W2', 'U-BOB2', 'bob');
+    expect((await ids.chatUsers('BOB')).map((u) => u.chatUserId).sort()).toEqual(['U-BOB', 'U-BOB2']);
+    expect(await ids.chatUsers('nobody')).toEqual([]);
   });
 
   it('relinks a user to a different login', async () => {
@@ -98,7 +106,7 @@ describe('restart in the middle of an approval', () => {
         pending: db.pending(),
         logger: captureLogger().logger,
         newId: () => 'req-restart',
-        policy: { evaluate: async () => ({ allowed: true, approval: 'required', approverGroup: 'platform', approverDestination: { kind: 'channel', id: 'C1' } }), canApprove: async (l) => l === 'bob' },
+        policy: { evaluate: async () => ({ allowed: true, approval: 'required', approverGroup: 'platform', approverDestinations: [{ kind: 'channel', id: 'C1' }] }), canApprove: async (l) => l === 'bob' },
         jobs: { submit: async (job) => (submitted.push(job.id), { jobId: job.id, idempotencyKey: job.idempotencyKey, status: 'applied', finishedAt: new Date().toISOString() }) },
       });
       return { chat, flow };

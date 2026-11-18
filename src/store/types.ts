@@ -20,8 +20,11 @@ export interface ResultStore {
 export interface PendingRequest {
   readonly request: ChangeRequest;
   readonly requesterChatId: string;
-  readonly approvalMessage?: MessageRef;
+  /** One message per approver (their app chat), plus the approvals channel if set. */
+  readonly approvalMessages?: readonly MessageRef[];
   readonly state: 'waiting' | 'decided';
+  /** GitHub login of whoever decided, for "already decided by …". */
+  readonly decidedBy?: string;
   readonly createdAt: string;
 }
 
