@@ -42,6 +42,7 @@ describe('loadConfig', () => {
       },
       slack: { botToken: 'xoxb-1', appToken: 'xapp-1' },
       health: { port: 8080 },
+      store: { path: '/data/repogate.db' },
       policy: { path: 'policy.yaml', allowUnprotected: false },
     });
   });

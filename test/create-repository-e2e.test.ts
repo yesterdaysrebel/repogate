@@ -31,6 +31,7 @@ const config: Config = {
   },
   slack: { botToken: 'xoxb-unused', appToken: 'xapp-unused' },
   health: { port: 0 },
+  store: { path: ':memory:' },
   policy: { path: 'policy.yaml', allowUnprotected: false },
 };
 
