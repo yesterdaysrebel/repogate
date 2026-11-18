@@ -171,7 +171,7 @@ In Cloud, we run the control plane and you run the agent. Your GitHub keys stay 
 | --- | --- | --- |
 | T4: how should high-risk approvals be confirmed? | Re-confirm with GitHub | Planned in S2-03 |
 | T1: run without the Members permission? | Yes | Supported mode, S2-05/S2-06 |
-| T6: who can access the settings repository? | Every organization member | Restrict write to administrators; RepoGate warns otherwise (S2-06) |
+| T6: who can access the settings repository? | Every organization member (read: repositories are public); no settings repository exists yet | Restrict write to administrators; RepoGate warns otherwise; **the settings repository must be private**, and the agent refuses to start if it is public (S2-06) |
 | T3: public policy repository on Free, or GitHub Team? | Both needed | Both supported and documented |
 | Anything else before the alpha? | Nothing | — |
 
