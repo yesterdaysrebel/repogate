@@ -3,7 +3,8 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { JobResult } from '../core/job.js';
 import type { IdentityLinks } from '../core/identity.js';
-import type { PendingRequest, PendingStore, ResultStore } from './types.js';
+import type { JobProgress, PendingRequest, PendingStore, ProgressStore, ResultStore } from './types.js';
+import type { Job } from '../core/job.js';
 
 /**
  * One SQLite file on a persistent volume, for the self-hosted edition
@@ -35,6 +36,14 @@ const MIGRATIONS: readonly string[] = [
    );`,
   // 2: find approvers' chat accounts from their GitHub login.
   `CREATE INDEX identity_links_login ON identity_links (github_login COLLATE NOCASE);`,
+  // 3: jobs between commit and apply, finished or reverted after a crash (S2-04).
+  `CREATE TABLE job_progress (
+     job_id     TEXT PRIMARY KEY,
+     job        TEXT NOT NULL,
+     stage      TEXT NOT NULL CHECK (stage IN ('started', 'recorded')),
+     commit_sha TEXT,
+     updated_at TEXT NOT NULL
+   );`,
 ];
 
 export class SqliteStore {
@@ -106,6 +115,29 @@ export class SqliteStore {
       },
       async prune(before) {
         return Number(prune.run(before.toISOString()).changes);
+      },
+    };
+  }
+
+  progress(): ProgressStore {
+    const start = this.db.prepare("INSERT OR REPLACE INTO job_progress (job_id, job, stage, commit_sha, updated_at) VALUES (?, ?, 'started', NULL, ?)");
+    const recorded = this.db.prepare("UPDATE job_progress SET stage = 'recorded', commit_sha = ?, updated_at = ? WHERE job_id = ?");
+    const done = this.db.prepare('DELETE FROM job_progress WHERE job_id = ?');
+    const all = this.db.prepare('SELECT job, stage, commit_sha, updated_at FROM job_progress ORDER BY updated_at');
+    return {
+      async start(job) {
+        start.run(job.id, JSON.stringify(job), new Date().toISOString());
+      },
+      async recorded(jobId, commitSha) {
+        recorded.run(commitSha, new Date().toISOString(), jobId);
+      },
+      async done(jobId) {
+        done.run(jobId);
+      },
+      async unfinished() {
+        return (all.all() as Array<{ job: string; stage: string; commit_sha: string | null; updated_at: string }>).map(
+          (r): JobProgress => ({ job: JSON.parse(r.job) as Job, stage: r.stage as JobProgress['stage'], ...(r.commit_sha ? { commitSha: r.commit_sha } : {}), updatedAt: r.updated_at }),
+        );
       },
     };
   }

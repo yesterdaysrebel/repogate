@@ -1,5 +1,5 @@
 import type { MessageRef } from '../adapters/chat/index.js';
-import type { JobResult } from '../core/job.js';
+import type { Job, JobResult } from '../core/job.js';
 import type { ChangeRequest } from '../core/request-flow.js';
 
 /**
@@ -39,6 +39,43 @@ export interface PendingStore {
    */
   decide(id: string): Promise<boolean>;
   list(): Promise<PendingRequest[]>;
+}
+
+/**
+ * Where each job is between commit and apply (record 0002), so a crash in
+ * between is finished or reverted on restart (S2-04).
+ */
+export interface JobProgress {
+  readonly job: Job;
+  /** `started`: not yet known to be recorded. `recorded`: committed, not yet applied. */
+  readonly stage: 'started' | 'recorded';
+  readonly commitSha?: string;
+  readonly updatedAt: string;
+}
+
+export interface ProgressStore {
+  start(job: Job): Promise<void>;
+  recorded(jobId: string, commitSha: string): Promise<void>;
+  /** The job is finished, applied or reverted. */
+  done(jobId: string): Promise<void>;
+  unfinished(): Promise<JobProgress[]>;
+}
+
+export class InMemoryProgressStore implements ProgressStore {
+  private readonly items = new Map<string, JobProgress>();
+  async start(job: Job) {
+    this.items.set(job.id, { job, stage: 'started', updatedAt: new Date().toISOString() });
+  }
+  async recorded(jobId: string, commitSha: string) {
+    const p = this.items.get(jobId);
+    if (p) this.items.set(jobId, { ...p, stage: 'recorded', commitSha, updatedAt: new Date().toISOString() });
+  }
+  async done(jobId: string) {
+    this.items.delete(jobId);
+  }
+  async unfinished() {
+    return [...this.items.values()];
+  }
 }
 
 export class InMemoryResultStore implements ResultStore {
