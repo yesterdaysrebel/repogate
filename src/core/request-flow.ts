@@ -57,6 +57,7 @@ export const CREATE_REPOSITORY_FORM = 'create_repository';
 export const DENY_NOTE_FORM = 'deny_note';
 export const TEAM_FORM = 'team_membership';
 export const ACCESS_FORM = 'repository_access';
+export const ARCHIVE_FORM = 'archive_repository';
 /**
  * Roles whose approval must be re-confirmed with GitHub (threat model T4).
  * A team maintainer can add people to the team, so it counts too.
@@ -82,7 +83,7 @@ const TEMPLATE = /^([A-Za-z0-9-]{1,39}\/)?[A-Za-z0-9._-]{1,100}$/;
 
 const HELP: MessageContent = {
   title: 'RepoGate commands',
-  text: '/repogate create-repo: ask for a new repository\n/repogate access: give, change or remove access to a repository\n/repogate team: add or remove someone from a team\n/repogate link: link your GitHub account (once)\n/repogate help: this message',
+  text: '/repogate create-repo: ask for a new repository\n/repogate access: give, change or remove access to a repository\n/repogate team: add or remove someone from a team\n/repogate archive: archive a repository\n/repogate link: link your GitHub account (once)\n/repogate help: this message',
   status: 'info',
 };
 
@@ -204,6 +205,10 @@ export class RequestFlow {
       case 'repo-access':
         await this.options.chat.openForm(e.trigger, ACCESS_FORM_DEF);
         return;
+      case 'archive':
+      case 'archive-repo':
+        await this.options.chat.openForm(e.trigger, ARCHIVE_FORM_DEF);
+        return;
       default:
         await this.tell(e.context.user.id, { ...HELP, title: `Unknown command "${e.subcommand}"` });
     }
@@ -214,7 +219,7 @@ export class RequestFlow {
       this.track(this.decide(e.context, e.metadata ?? '', 'deny', e.values.note?.trim() || undefined));
       return { ok: true };
     }
-    if (e.formId === TEAM_FORM || e.formId === ACCESS_FORM) return this.onChangeForm(e);
+    if (e.formId === TEAM_FORM || e.formId === ACCESS_FORM || e.formId === ARCHIVE_FORM) return this.onChangeForm(e);
     if (e.formId !== CREATE_REPOSITORY_FORM) return { ok: false, errors: { _form: 'Unknown form' } };
 
     const name = e.values.name?.trim() ?? '';
@@ -258,7 +263,22 @@ export class RequestFlow {
     let type: JobType;
     let params: Record<string, string>;
 
-    if (e.formId === TEAM_FORM) {
+    if (e.formId === ARCHIVE_FORM) {
+      const repository = v.repository?.trim() ?? '';
+      if (!REPO_NAME.test(repository)) errors.repository = 'Enter a repository name.';
+      else if ((v.confirm?.trim() ?? '') !== repository) errors.confirm = `Type ${repository} exactly to confirm.`;
+      if (!v.reason?.trim()) errors.reason = 'Say why it is being archived; approvers and the record see it.';
+      if (!errors.repository && this.options.repositories) {
+        try {
+          if (!(await this.options.repositories.exists(repository))) errors.repository = `${repository} does not exist.`;
+        } catch (err) {
+          this.options.logger.warn({ err }, 'could not check whether the repository exists');
+        }
+      }
+      if (Object.keys(errors).length) return { ok: false, errors };
+      type = 'archive_repository';
+      params = { repository };
+    } else if (e.formId === TEAM_FORM) {
       const team = v.team?.trim().toLowerCase() ?? '';
       const username = v.person?.trim().replace(/^@/, '') ?? '';
       if (!TEAM_SLUG.test(team)) errors.team = "Enter the team slug, as in the team's URL (for example platform-team).";
@@ -487,6 +507,10 @@ export class RequestFlow {
         title = `Give ${who} ${p.role} access to ${p.repository}`;
         fields = [{ label: 'Repository', value: p.repository ?? '' }, { label: request.type === 'add_collaborator' ? 'Person' : 'Team', value: p.username ?? p.team ?? '' }, { label: 'Role', value: p.role ?? '' }];
         break;
+      case 'archive_repository':
+        title = `Archive repository ${p.repository}`;
+        fields = [{ label: 'Repository', value: p.repository ?? '' }];
+        break;
       case 'remove_collaborator':
       case 'revoke_team_repository':
         title = `Remove ${who}'s access to ${p.repository}`;
@@ -606,5 +630,16 @@ const ACCESS_FORM_DEF: Form = {
       ],
     },
     REASON_FIELD,
+  ],
+};
+
+const ARCHIVE_FORM_DEF: Form = {
+  id: ARCHIVE_FORM,
+  title: 'Archive repository',
+  submitLabel: 'Request',
+  fields: [
+    { kind: 'text', id: 'repository', label: 'Repository', required: true, maxLength: 100 },
+    { kind: 'text', id: 'confirm', label: 'Type the repository name to confirm', required: true, maxLength: 100, hint: 'Archived repositories become read-only for everyone.' },
+    { kind: 'text', id: 'reason', label: 'Why', required: true, multiline: true, maxLength: 500 },
   ],
 };

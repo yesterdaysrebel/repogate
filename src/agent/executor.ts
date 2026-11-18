@@ -187,6 +187,8 @@ export class GitHubExecutor implements JobExecutor {
         const owningTeamPermission = await operations.teamPermission({ team: p.team, repository: name });
         return { repositoryExists, ...(owningTeamPermission && { owningTeamPermission }) };
       }
+      case 'archive_repository':
+        return { archived: await operations.isArchived(String(p.repository)) };
       default:
         return {};
     }
@@ -252,6 +254,8 @@ export class GitHubExecutor implements JobExecutor {
         return (await operations.collaboratorPermission({ repository: String(p.repository), username: String(p.username) })) ? undefined : `${String(p.username)} has no direct access to ${String(p.repository)}, so nothing was changed.`;
       case 'revoke_team_repository':
         return (await operations.teamPermission({ team: String(p.team), repository: String(p.repository) })) ? undefined : `Team ${String(p.team)} has no access to ${String(p.repository)}, so nothing was changed.`;
+      case 'archive_repository':
+        return (await operations.isArchived(String(p.repository))) ? `${String(p.repository)} is already archived, so nothing was changed.` : undefined;
       default:
         return undefined;
     }
@@ -296,7 +300,7 @@ export class GitHubExecutor implements JobExecutor {
       case 'revoke_team_repository':
         return { outcome: (await operations.revokeTeamRepository({ team: String(p.team), repository: String(p.repository) })).outcome };
       case 'archive_repository':
-        return { outcome: await operations.archiveRepository({ repository: String(p.repository) }) };
+        return { outcome: (await operations.archiveRepository({ repository: String(p.repository) })).outcome };
       case 'record_decision':
         // The audit commit is the whole job.
         return { outcome: 'recorded' };

@@ -91,4 +91,14 @@ describe.skipIf(!configured)('team membership and repository access, live', () =
       expect(await fileAccess(), label).toEqual(await githubAccess());
     }
   }, 180_000);
+
+  it('archives the repository; a second archive says nothing changed (S2-09)', async () => {
+    const r = await run('archive_repository', { repository: target });
+    expect(r.commitSha).toBeDefined();
+    expect(await operations.isArchived(target)).toBe(true);
+    const res = await client.request('GET /repos/{owner}/{repo}/contents/{path}', { owner: org, repo: settingsRepo, path: `.github/repos/${target}.yml`, headers: { accept: 'application/vnd.github.raw+json' } });
+    const text = typeof res.data === 'string' ? res.data : new TextDecoder().decode(res.data as unknown as ArrayBuffer);
+    expect((parse(text) as { repository: { archived?: boolean } }).repository.archived).toBe(true);
+    expect((await run('archive_repository', { repository: target })).detail).toBe(`${target} is already archived, so nothing was changed.`);
+  }, 60_000);
 });

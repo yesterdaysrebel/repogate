@@ -27,7 +27,8 @@ export interface GitHubOperations {
   teamPermission(input: { team: string; repository: string }): Promise<TeamPermission | undefined>;
   /** Current direct collaborators and teams, to seed a new safe-settings file (record 0006). */
   repositoryAccess(repository: string): Promise<RepositoryAccess>;
-  archiveRepository(input: { repository: string }): Promise<never>;
+  archiveRepository(input: { repository: string }): Promise<{ outcome: 'archived' | 'already_archived' }>;
+  isArchived(repository: string): Promise<boolean>;
 }
 
 export interface RepositoryAccess {
@@ -278,7 +279,16 @@ export class OctokitOperations implements GitHubOperations {
       throw e;
     }
   }
-  async archiveRepository(): Promise<never> {
-    throw new NotImplementedError('Archiving a repository');
+  async isArchived(repository: string): Promise<boolean> {
+    const repo = await this.getRepository(repository);
+    if (!repo) throw new OperationError(`Repository ${repository} was not found`);
+    return Boolean(repo.archived);
+  }
+
+  async archiveRepository(input: { repository: string }) {
+    this.options.protectedTargets.assertAllowed(input.repository);
+    if (await this.isArchived(input.repository)) return { outcome: 'already_archived' as const };
+    await this.options.client.request('PATCH /repos/{owner}/{repo}', { owner: this.org, repo: input.repository, archived: true });
+    return { outcome: 'archived' as const };
   }
 }

@@ -73,6 +73,15 @@ export function setTeam(text: string, team: string, permission: Permission | und
   return setEntry(text, 'teams', 'name', team, permission);
 }
 
+/** Sets or clears `repository.archived`, which safe-settings' archive plugin applies. */
+export function setArchived(text: string, archived: boolean): string {
+  const doc = parseDocument(text);
+  if (doc.errors.length) throw new Error(`Cannot edit a safe-settings file with YAML errors: ${doc.errors[0]!.message}`);
+  if (archived) doc.setIn(['repository', 'archived'], true);
+  else if (doc.hasIn(['repository', 'archived'])) doc.deleteIn(['repository', 'archived']);
+  return doc.toString();
+}
+
 /** The permission a person currently has in the file, if any. */
 export function collaboratorPermission(text: string, username: string): Permission | undefined {
   const doc = parseDocument(text);

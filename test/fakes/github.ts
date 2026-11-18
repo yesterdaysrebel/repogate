@@ -6,6 +6,7 @@
 export interface FakeRepo {
   name: string;
   visibility: 'private' | 'internal' | 'public';
+  archived?: boolean;
 }
 
 export interface FakeFailure {
@@ -155,6 +156,13 @@ export class FakeGitHub {
     if (m) {
       const repo = this.repos.get(m[1]!.toLowerCase());
       if (method === 'GET') return repo ? this.json(200, this.repoJson(repo)) : this.json(404, { message: 'Not Found' });
+      if (method === 'PATCH') {
+        if (!repo) return this.json(404, { message: 'Not Found' });
+        const body = JSON.parse(String(init?.body ?? '{}')) as { archived?: boolean; visibility?: FakeRepo['visibility'] };
+        if (body.archived !== undefined) repo.archived = body.archived;
+        if (body.visibility !== undefined) repo.visibility = body.visibility;
+        return this.json(200, this.repoJson(repo));
+      }
       if (method === 'DELETE') {
         if (!repo) return this.json(404, { message: 'Not Found' });
         this.repos.delete(m[1]!.toLowerCase());
@@ -165,7 +173,7 @@ export class FakeGitHub {
   }
 
   private repoJson(repo: FakeRepo) {
-    return { name: repo.name, full_name: `${this.org}/${repo.name}`, visibility: repo.visibility, private: repo.visibility !== 'public', html_url: `https://github.com/${this.org}/${repo.name}` };
+    return { name: repo.name, full_name: `${this.org}/${repo.name}`, visibility: repo.visibility, private: repo.visibility !== 'public', archived: Boolean(repo.archived), html_url: `https://github.com/${this.org}/${repo.name}` };
   }
 
   private json(status: number, body: unknown): Response {
