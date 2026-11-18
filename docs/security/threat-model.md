@@ -1,6 +1,6 @@
 # RepoGate threat model (draft)
 
-*Draft for design partners' security reviewers, 18 November 2026. Covers the self-hosted edition as built at the end of Sprint 1, plus what is planned before the alpha (14–18 December). Cloud is summarised in the last section and covered in detail before Sprint 8. The final version is published in Sprint 4.*
+*Draft for design partners' security reviewers, 18 November 2026 (updated with the first review's decisions). Covers the self-hosted edition as built at the end of Sprint 1, plus what is planned before the alpha (14–18 December). Cloud is summarised in the last section and covered in detail before Sprint 8. The final version is published in Sprint 4.*
 
 **How to read the mitigation column:** ✅ **built** (in the code at the end of Sprint 1, with tests); 🗓 **planned** (with the task that delivers it); ⚠ **open** (no mitigation yet; we want your view).
 
@@ -59,7 +59,7 @@ An attacker with the keys can call GitHub directly, ignoring the policy. With th
 | Secrets are never written to logs: redaction of token and key fields; Slack's raw payloads are never logged. | ✅ (tested) |
 | Run as a non-root user, image signed with cosign, SBOM attached, base image pinned. | ✅ (S1-02) |
 | Keep the keys in a secret manager, restrict who can read them and who can exec into the container, and alert on new organization owners. | Your controls (install guide, 🗓 S2-06) |
-| Option to run without Members (no team changes), which removes the owner-promotion path. | 🗓 Enterprise option |
+| A supported mode **without the Members permission** (no team changes through RepoGate), which removes the owner-promotion path. | 🗓 S2-05, S2-06 (#31, #32) |
 
 **Plainly: RepoGate's policy checks protect against misuse *through* RepoGate, not against theft of its keys.** Whoever holds the access app's key can do what an organization owner can.
 
@@ -86,7 +86,7 @@ Someone injects a job the policy does not allow, or replays an old approved job.
 | Require code-owner review on the policy branch, with a `CODEOWNERS` file naming your approving team. | 🗓 install guide (S2-06) |
 | Install the access app on **selected repositories**, excluding the policy and settings repositories, so it cannot edit their rulesets; the agent refuses to start if it can reach the policy repository. | Tested in spike S2; start-up check 🗓 S2-06 |
 | An invalid policy version is rejected with line numbers and the last valid policy stays in force. | ✅ |
-| On GitHub Free, rulesets only work on public repositories, so the policy repository must be public (it holds rules, not secrets). | Documented |
+| On GitHub Free, rulesets only work on public repositories, so the policy repository must be public (it holds rules, not secrets). On GitHub Team and above it can be private. Both are supported. | Documented; install guide 🗓 S2-06 |
 
 ### T4. A Slack account is hijacked
 
@@ -99,7 +99,7 @@ An attacker controlling someone's Slack account can make requests as them, and a
 | Approvers must be in the policy's approver group, checked against GitHub at the time of the decision. | ✅ |
 | Every request and approval is a commit naming both people, so misuse is visible afterwards. | ✅ |
 | Enforce SSO and two-factor authentication in Slack. | Your controls |
-| **A hijacked approver's Slack account can approve other people's requests.** Options: ask approvers to re-confirm with GitHub for high-risk roles (admin, maintain), or expire links after a set time. | ⚠ **Open: your view wanted** |
+| **A hijacked approver's Slack account could approve other people's requests.** Decided: for high-risk approvals (admin, maintain) the approver re-confirms with GitHub at the time of approval, and the approval is refused if the GitHub login does not match the linked one. | 🗓 S2-03 (#29) |
 
 ### T5. Spoofed Slack events
 
@@ -117,7 +117,7 @@ Anyone with write access to the settings repository can edit safe-settings files
 | --- | --- |
 | RepoGate writes only `.github/repos/<repo>.yml` and `repogate/ledger|audit/`; everything else is refused before anything is written. | ✅ (S1-08) |
 | RepoGate's commits are made through the API by its app, so GitHub signs them; people's commits are distinguishable. | ✅ (verified in the integration test) |
-| Limit write access to the settings repository to administrators. (It cannot require pull requests, because RepoGate commits directly: record 0002.) | Your controls |
+| Limit write access to the settings repository to administrators. (It cannot require pull requests, because RepoGate commits directly: record 0002.) The agent warns at start, and in `/healthz`, if anyone beyond administrators can write to it. | Your controls; warning 🗓 S2-06 (#32) |
 | The reconciler reports access that differs from the record, and changes to `repogate/` paths not made by RepoGate's app. | 🗓 S4-03 |
 | **A person with write access who edits a safe-settings file is applied by safe-settings, outside RepoGate.** That is how safe-settings works; RepoGate can report it but not prevent it. | ⚠ Open: report-only |
 
@@ -165,7 +165,17 @@ The access app needs repository Administration to create repositories and manage
 
 In Cloud, we run the control plane and you run the agent. Your GitHub keys stay in your network; the agent connects outward only and re-checks every job against the policy it reads from your protected branch (T2), so a breach of our service cannot make your agent do anything your policy forbids. Our service would hold your Slack tokens and request history; they will be encrypted at rest and separated per customer by the database's row-level security (🗓 S6-04, #110). A full Cloud threat model comes before Sprint 8.
 
-## 7. Questions for reviewers
+## 7. Decisions from the first review (18 November)
+
+| Question | Answer | Result |
+| --- | --- | --- |
+| T4: how should high-risk approvals be confirmed? | Re-confirm with GitHub | Planned in S2-03 |
+| T1: run without the Members permission? | Yes | Supported mode, S2-05/S2-06 |
+| T6: who can access the settings repository? | Every organization member (read: repositories are public); no settings repository exists yet | Restrict write to administrators; RepoGate warns otherwise; **the settings repository must be private**, and the agent refuses to start if it is public (S2-06) |
+| T3: public policy repository on Free, or GitHub Team? | Both needed | Both supported and documented |
+| Anything else before the alpha? | Nothing | — |
+
+## 8. Questions for reviewers
 
 1. **T4:** for high-risk approvals (admin, maintain), would you want approvers to re-confirm with GitHub each time, or is Slack SSO with two-factor enough?
 2. **T1:** would you run RepoGate **without** the Members permission (no team changes through RepoGate) to remove the owner-promotion path?
