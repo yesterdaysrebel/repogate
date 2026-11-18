@@ -11,7 +11,7 @@ import type { Config } from './config.js';
 import { ControlPlane } from './control-plane/control-plane.js';
 import { StoreRequestPolicy } from './control-plane/policy.js';
 import { DeviceFlowLinker } from './core/device-link.js';
-import { InMemoryIdentityLinks, type IdentityLinks } from './core/identity.js';
+import type { IdentityLinks } from './core/identity.js';
 import { InMemoryJobQueue } from './core/queue.js';
 import { RequestFlow } from './core/request-flow.js';
 import { installationClient, type GitHubClient } from './github/client.js';
@@ -19,6 +19,7 @@ import { GitHubDirectory } from './github/directory.js';
 import { startHealthServer, type HealthCheck } from './health.js';
 import type { Logger } from './logger.js';
 import { GitHubPolicySource } from './policy/github-source.js';
+import { SqliteStore } from './store/sqlite.js';
 import { PolicyStore, type PolicySource } from './policy/store.js';
 
 /** Things a test can replace. Production builds them from the configuration. */
@@ -40,6 +41,8 @@ export interface AppDependencies {
 export async function buildApp(config: Config, logger: Logger, deps: AppDependencies = {}) {
   const { org, policyRepository, policyBranch, settingsRepository, settingsBranch, accessApp, settingsApp } = config.github;
   const agentLog = logger.child({ part: 'agent' });
+  // Working state that survives a restart (record 0005). Grants and audit are in git.
+  const db = new SqliteStore(config.store.path);
   const cpLog = logger.child({ part: 'control-plane' });
 
   // --- Agent side: holds the GitHub credentials ---------------------------
@@ -73,12 +76,20 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
   });
 
   const queue = new InMemoryJobQueue();
-  const agent = new Agent({ queue, policy: new StorePolicyCheck({ store, directory }), executor, logger: agentLog });
+  const results = db.results();
+  const agent = new Agent({ queue, policy: new StorePolicyCheck({ store, directory }), executor, logger: agentLog, results });
+  const RESULTS_KEPT_MS = 30 * 86_400_000;
+  const pruneResults = () =>
+    results
+      .prune(new Date(Date.now() - RESULTS_KEPT_MS))
+      .then((n) => n && agentLog.info({ removed: n }, 'old job results pruned'))
+      .catch((e: unknown) => agentLog.error({ err: e }, 'could not prune job results'));
+  let pruneTimer: NodeJS.Timeout | undefined;
 
   // --- Control plane: talks to people --------------------------------------
   const controlPlane = new ControlPlane({ queue, logger: cpLog });
   const chat = deps.chat ?? new SlackAdapter({ botToken: config.slack.botToken, appToken: config.slack.appToken, logger: cpLog });
-  const identities = deps.identities ?? new InMemoryIdentityLinks();
+  const identities = deps.identities ?? db.identities();
   const linker = accessApp.clientId
     ? new DeviceFlowLinker({ clientId: accessApp.clientId, identities, chat, logger: cpLog, ...(deps.fetch && { fetch: deps.fetch }) })
     : undefined;
@@ -92,6 +103,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     // In the all-in-one edition the name check uses the agent's client; Cloud
     // will ask the agent through the queue.
     repositories: { exists: (name) => operations.repositoryExists(name) },
+    pending: db.pending(),
   });
 
   const checks: HealthCheck[] = [
@@ -109,6 +121,9 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     async start() {
       await store.start(); // refuses an unprotected policy branch (record 0003)
       if (deps.healthServer !== false) health = await startHealthServer({ port: config.health.port, checks });
+      void pruneResults();
+      pruneTimer = setInterval(() => void pruneResults(), 86_400_000);
+      pruneTimer.unref();
       agent.start();
       await chat.start();
       logger.info({ org, policy: policySource.location, policyCommit: store.current?.commitSha, settings: `${org}/${settingsRepository}@${settingsBranch}`, linking: Boolean(linker) }, 'RepoGate started');
@@ -120,7 +135,9 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       await queue.close();
       await agent.stop();
       store.stop();
+      if (pruneTimer) clearInterval(pruneTimer);
       health?.close();
+      db.close();
     },
   };
 }

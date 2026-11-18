@@ -33,6 +33,8 @@ const ConfigSchema = z.object({
     appToken: z.string().regex(/^xapp-/, 'must be an app-level token (xapp-…)'),
   }),
   health: z.object({ port: z.coerce.number().int().min(0).max(65535) }),
+  /** SQLite file on a persistent volume (record 0005); `:memory:` keeps nothing. */
+  store: z.object({ path: z.string().min(1) }),
   policy: z.object({
     /** Path of the policy file in the policy repository. */
     path: z.string().min(1),
@@ -60,6 +62,7 @@ const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string; opt
   { path: 'slack.botToken', env: 'REPOGATE_SLACK_BOT_TOKEN' },
   { path: 'slack.appToken', env: 'REPOGATE_SLACK_APP_TOKEN' },
   { path: 'health.port', env: 'REPOGATE_HEALTH_PORT', default: '8080' },
+  { path: 'store.path', env: 'REPOGATE_STORE_PATH', default: '/data/repogate.db' },
   { path: 'policy.path', env: 'REPOGATE_POLICY_PATH', default: 'policy.yaml' },
   { path: 'policy.allowUnprotected', env: 'REPOGATE_ALLOW_UNPROTECTED_POLICY', default: 'false' },
 ];

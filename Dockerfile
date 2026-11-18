@@ -15,5 +15,8 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
+# Working state (record 0005); mount a persistent volume here.
+RUN mkdir -p /data && chown node:node /data
+VOLUME ["/data"]
 USER node
 ENTRYPOINT ["node", "dist/main.js"]

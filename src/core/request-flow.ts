@@ -9,11 +9,11 @@ import type {
   FormResponse,
   FormSubmitEvent,
   MessageContent,
-  MessageRef,
 } from '../adapters/chat/index.js';
 import type { Logger } from '../logger.js';
 import type { IdentityLinks } from './identity.js';
 import { newJob, type JobResult, type JobType } from './job.js';
+import { InMemoryPendingStore, type PendingRequest, type PendingStore } from '../store/types.js';
 
 /** A change someone asked for, before approval. */
 export interface ChangeRequest {
@@ -49,13 +49,6 @@ export interface JobSubmitter {
   submit(job: ReturnType<typeof newJob>): Promise<JobResult>;
 }
 
-interface Pending {
-  request: ChangeRequest;
-  requesterChatId: string;
-  approvalMessage?: MessageRef;
-  state: 'waiting' | 'decided';
-}
-
 export const CREATE_REPOSITORY_FORM = 'create_repository';
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 const TEAM_SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
@@ -74,7 +67,7 @@ const HELP: MessageContent = {
  * plug in the same way.
  */
 export class RequestFlow {
-  private readonly pending = new Map<string, Pending>();
+  private readonly pending: PendingStore;
   private readonly background = new Set<Promise<void>>();
 
   constructor(
@@ -89,8 +82,11 @@ export class RequestFlow {
       linker?: { start(context: ChatContext): Promise<void> };
       /** Checks whether a repository name is taken, while the form is open. */
       repositories?: { exists(name: string): Promise<boolean> };
+      /** Requests waiting for a decision; SQLite in production, so they survive a restart (record 0005). */
+      pending?: PendingStore;
     },
   ) {
+    this.pending = options.pending ?? new InMemoryPendingStore();
     const { chat } = options;
     chat.onCommand((e) => this.onCommand(e));
     chat.onFormSubmit((e) => this.onFormSubmit(e));
@@ -165,7 +161,7 @@ export class RequestFlow {
   }
 
   private async onDecision(e: DecisionEvent): Promise<void> {
-    const p = this.pending.get(e.requestId);
+    const p = await this.pending.get(e.requestId);
     if (!p || p.state !== 'waiting') {
       await this.tell(e.context.user.id, { title: 'This request has already been decided.', status: 'info' });
       return;
@@ -180,13 +176,17 @@ export class RequestFlow {
       await this.tell(e.context.user.id, { title: 'You are not an approver for this request.', status: 'refused' });
       return;
     }
-    p.state = 'decided';
+    // Atomic: if two approvers click at once, only one decision counts.
+    if (!(await this.pending.decide(p.request.id))) {
+      await this.tell(e.context.user.id, { title: 'This request has already been decided.', status: 'info' });
+      return;
+    }
     const message = p.approvalMessage ?? e.message;
 
     if (e.decision === 'deny') {
       await this.options.chat.updateMessage(message, this.describe(p.request, 'denied', `Denied by ${approver}`));
       await this.tell(p.requesterChatId, this.describe(p.request, 'denied', `Denied by ${approver}`));
-      this.pending.delete(p.request.id);
+      await this.pending.delete(p.request.id);
       return;
     }
     await this.options.chat.updateMessage(message, this.describe(p.request, 'approved', `Approved by ${approver}`));
@@ -201,22 +201,23 @@ export class RequestFlow {
       await this.tell(requesterChatId, this.describe(request, 'refused', verdict.reason));
       return;
     }
-    const p: Pending = { request, requesterChatId, state: 'waiting' };
-    this.pending.set(request.id, p);
+    const createdAt = new Date().toISOString();
     if (verdict.approval === 'none') {
-      p.state = 'decided';
+      const p: PendingRequest = { request, requesterChatId, state: 'decided', createdAt };
+      await this.pending.put(p);
       await this.run(p, undefined);
       return;
     }
-    p.approvalMessage = await this.options.chat.postDecision(
+    const approvalMessage = await this.options.chat.postDecision(
       verdict.approverDestination,
       this.describe(request, 'pending', `Needs approval from ${verdict.approverGroup}`),
       { requestId: request.id },
     );
+    await this.pending.put({ request, requesterChatId, approvalMessage, state: 'waiting', createdAt });
     await this.tell(requesterChatId, this.describe(request, 'pending', `Waiting for ${verdict.approverGroup} to approve`));
   }
 
-  private async run(p: Pending, approver: string | undefined): Promise<void> {
+  private async run(p: PendingRequest, approver: string | undefined): Promise<void> {
     const { request } = p;
     const job = newJob({
       id: request.id,
@@ -245,7 +246,7 @@ export class RequestFlow {
     const content = linkFields.length ? { ...base, fields: [...(base.fields ?? []), ...linkFields] } : base;
     if (p.approvalMessage) await this.options.chat.updateMessage(p.approvalMessage, content);
     await this.tell(p.requesterChatId, content);
-    this.pending.delete(request.id);
+    await this.pending.delete(request.id);
   }
 
   // --- Helpers -------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { InMemoryResultStore, type ResultStore } from '../store/types.js';
 import type { Job, JobResult, JobStatus } from '../core/job.js';
 import type { JobQueue } from '../core/queue.js';
 import type { Logger } from '../logger.js';
@@ -30,6 +31,8 @@ export interface AgentOptions {
   now?: () => Date;
   /** How long one `receive` call waits for a job. */
   pollWaitMs?: number;
+  /** Results by idempotency key; SQLite in production, kept 30 days (record 0005). */
+  results?: ResultStore;
 }
 
 /**
@@ -38,11 +41,13 @@ export interface AgentOptions {
  * idempotency key and returned again for a repeated job.
  */
 export class Agent {
-  private readonly results = new Map<string, JobResult>();
+  private readonly results: ResultStore;
   private running = false;
   private loop: Promise<void> | undefined;
 
-  constructor(private readonly options: AgentOptions) {}
+  constructor(private readonly options: AgentOptions) {
+    this.results = options.results ?? new InMemoryResultStore();
+  }
 
   start(): void {
     if (this.running) return;
@@ -59,7 +64,7 @@ export class Agent {
   async handle(job: Job): Promise<JobResult> {
     const log = this.options.logger.child({ jobId: job.id, type: job.type });
 
-    const previous = this.results.get(job.idempotencyKey);
+    const previous = await this.results.get(job.idempotencyKey);
     if (previous) {
       log.info({ status: previous.status }, 'repeated job; returning stored result');
       return { ...previous, jobId: job.id };
@@ -87,7 +92,7 @@ export class Agent {
       }
     }
 
-    this.results.set(job.idempotencyKey, result);
+    await this.results.set(result);
     log.info({ status: result.status, reason: result.reason, commitSha: result.commitSha }, 'job handled');
     return result;
   }
