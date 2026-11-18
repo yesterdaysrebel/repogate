@@ -73,7 +73,7 @@ describe('GitHubRecorder', () => {
     expect(repo.log()).toHaveLength(2);
     expect(parse(repo.files.get('.github/repos/billing.yml')!)).toEqual({ repository: { name: 'billing', visibility: 'private' } });
     const audit = parse(repo.files.get('repogate/audit/2026/11/17/job-billing.yaml')!);
-    expect(audit).toMatchObject({ job: 'job-billing', action: 'create_repository', requested_by: 'alice', approved_by: 'bob' });
+    expect(audit).toMatchObject({ version: 1, job: 'job-billing', action: 'create_repository', requested_by: 'alice', approved_by: 'bob' });
     expect(repo.commits.get(commitSha)!.message).toContain('Requested-by: alice');
   });
 
