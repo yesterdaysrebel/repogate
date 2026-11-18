@@ -13,6 +13,7 @@ export interface GitHubOperations {
   createRepository(input: CreateRepositoryInput): Promise<{ outcome: 'created' | 'already_exists'; url: string }>;
   /** For integration tests only; no job type maps to it. */
   deleteRepository(name: string): Promise<{ outcome: 'deleted' | 'not_found' }>;
+  repositoryExists(name: string): Promise<boolean>;
   /** Gives a person a role on a repository; someone outside the organization gets an invitation. */
   addCollaborator(input: { repository: string; username: string; permission: TeamPermission }): Promise<{ outcome: 'granted' | 'invited' }>;
   removeCollaborator(input: { repository: string; username: string }): Promise<{ outcome: 'removed' | 'not_found' }>;

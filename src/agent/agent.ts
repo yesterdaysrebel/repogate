@@ -14,6 +14,8 @@ export interface PolicyCheck {
 /** Applies an allowed job: commit to the settings repository, then call GitHub (record 0002). */
 export interface JobExecutor {
   execute(job: Job): Promise<{ commitSha?: string; links?: Readonly<Record<string, string>>; detail?: string }>;
+  /** Finishes or reverts jobs left between commit and apply by a crash. */
+  recover?(): Promise<ReadonlyArray<{ job: Job; outcome: { commitSha?: string; links?: Readonly<Record<string, string>>; detail?: string } | { error: string } }>>;
 }
 
 /** Until the policy engine exists (S1-06), the agent refuses everything. */
@@ -47,6 +49,24 @@ export class Agent {
 
   constructor(private readonly options: AgentOptions) {
     this.results = options.results ?? new InMemoryResultStore();
+  }
+
+  /**
+   * Run once at start, before taking new jobs: finishes or reverts jobs a
+   * crash left between commit and apply, and stores their results so a
+   * repeated job (for example from the request flow resuming) gets them.
+   */
+  async recoverUnfinished(): Promise<number> {
+    const recovered = (await this.options.executor.recover?.()) ?? [];
+    for (const { job, outcome } of recovered) {
+      const result: JobResult =
+        'error' in outcome
+          ? this.result(job, 'failed', outcome.error)
+          : { ...this.result(job, 'applied', undefined, outcome.commitSha), ...(outcome.links && { links: outcome.links }), ...(outcome.detail && { detail: outcome.detail }) };
+      await this.results.set(result);
+    }
+    if (recovered.length) this.options.logger.info({ jobs: recovered.length }, 'unfinished jobs recovered after restart');
+    return recovered.length;
   }
 
   start(): void {
@@ -87,6 +107,8 @@ export class Agent {
           const { commitSha, links, detail } = await this.options.executor.execute(job);
           result = { ...this.result(job, 'applied', undefined, commitSha), ...(links && { links }), ...(detail && { detail }) };
         } catch (e) {
+          // A simulated crash (tests, S2-04) stops here like a dead process: no result, no acknowledgement.
+          if ((e as Error).name === 'SimulatedCrash') throw e;
           result = this.result(job, 'failed', (e as Error).message);
         }
       }

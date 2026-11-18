@@ -5,7 +5,7 @@ import type { GitHubClient } from '../github/client.js';
 import type { Logger } from '../logger.js';
 import type { Recorder } from './executor.js';
 import { toPermission } from './executor.js';
-import type { RepositoryAccess } from './operations.js';
+import type { RepositoryAccess, TeamPermission } from './operations.js';
 import { newRepositoryFile, seedRepositoryFile, setCollaborator, setTeam } from './settings-files.js';
 
 /** One file to write (`content`) or delete (`content: null`). */
@@ -43,6 +43,18 @@ export function commitMessage(job: Job, target: string): string {
     `Idempotency-Key: ${job.idempotencyKey}`,
   ];
   return `${job.type}: ${target}\n\nRecorded by RepoGate before the change is applied.\n\n${trailers.join('\n')}\n`;
+}
+
+/**
+ * What GitHub has now for the thing a job changes, after the change failed to
+ * apply. A revert makes the record match it (S2-04).
+ */
+export interface GitHubNow {
+  /** Repository access jobs: the person's or team's permission now, if any. */
+  readonly permission?: TeamPermission;
+  /** Repository creation: whether the repository exists, and the owning team's permission on it. */
+  readonly repositoryExists?: boolean;
+  readonly owningTeamPermission?: TeamPermission;
 }
 
 /** Dated by the job's creation, which is the same on every delivery, so a redelivered job finds its entry. */
@@ -107,6 +119,59 @@ export class GitHubRecorder implements Recorder {
       ...(await build(read)),
       { path: audit, content: auditEntry(job, now) },
     ]);
+    return { commitSha: sha };
+  }
+
+  /**
+   * Undoes a recorded change that could not be applied: sets the job's entry
+   * in the safe-settings file back to what GitHub has now, and adds a
+   * "reverted" audit entry. Not a `git revert`: other commits may have touched
+   * the same file since, and GitHub's current state is the truth to restore.
+   * A second call for the same job returns the first revert's commit.
+   */
+  async revert(job: Job, revertsSha: string, reason: string, now: GitHubNow): Promise<{ commitSha: string }> {
+    const audit = auditPath(job).replace(/\.yaml$/, '-reverted.yaml');
+    const earlier = await this.commitTouching(audit);
+    if (earlier) return { commitSha: earlier };
+
+    const p = job.params;
+    const at = this.options.now?.() ?? new Date();
+    const entry = stringify({ version: 1, job: job.id, reverted: true, reverts_commit: revertsSha, reason, recorded_at: at.toISOString() });
+    const message = `revert ${job.type}: ${this.options.owner}/${String(p.repository ?? p.name ?? p.team ?? '')}\n\nThe change could not be applied on GitHub, so the record is set back to what GitHub has.\nReason: ${reason}\n\nReverts: ${revertsSha}\nJob: ${job.id}\n`;
+
+    const sha = await this.commit(message, async (read) => {
+      const changes: FileChange[] = [];
+      switch (job.type) {
+        case 'add_collaborator':
+        case 'remove_collaborator':
+        case 'grant_team_repository':
+        case 'revoke_team_repository': {
+          const path = `.github/repos/${String(p.repository)}.yml`;
+          const text = await read(path);
+          if (text !== undefined) {
+            const next = job.type.includes('collaborator') ? setCollaborator(text, String(p.username), now.permission) : setTeam(text, String(p.team), now.permission);
+            if (next !== text) changes.push({ path, content: next });
+          }
+          break;
+        }
+        case 'create_repository': {
+          const path = `.github/repos/${String(p.name)}.yml`;
+          const text = await read(path);
+          if (text !== undefined) {
+            if (!now.repositoryExists) changes.push({ path, content: null });
+            else if (typeof p.team === 'string' && p.team) {
+              const next = setTeam(text, p.team, now.owningTeamPermission);
+              if (next !== text) changes.push({ path, content: next });
+            }
+          }
+          break;
+        }
+        default:
+          // Team membership and audit-only jobs have no settings file to undo.
+          break;
+      }
+      return [...changes, { path: audit, content: entry }];
+    });
     return { commitSha: sha };
   }
 
@@ -218,6 +283,10 @@ export class GitHubRecorder implements Recorder {
       if (isStatus(e, 404)) return undefined;
       throw e;
     }
+  }
+
+  async findRecorded(job: Job): Promise<string | undefined> {
+    return this.commitTouching(auditPath(job));
   }
 
   private async commitTouching(path: string): Promise<string | undefined> {

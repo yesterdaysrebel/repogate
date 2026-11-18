@@ -64,6 +64,13 @@ A GitHub Actions workflow in the settings repository runs every 15 minutes. It r
 - Spike S3 shows commit-then-apply causes errors or a different end state (case 5).
 - In the alpha, more than 1 job in 50 fails at the commit step because of conflicts.
 
+## As built (S2-04)
+
+- **Retries:** applying a recorded change is tried up to 3 times, with waits of 15 seconds and then 60 seconds, on top of Octokit's own retries for server errors. Errors that cannot succeed on another try (`OperationError`: not found, validation) are not retried.
+- **Revert:** if it still fails, a revert commit sets the job's entry in the safe-settings file back to **what GitHub has now** (the failed apply means GitHub still has the old state), and adds a `-reverted` audit entry naming the reason and the commit it reverts. This is not a `git revert`: other commits may have touched the same file since. The requester and approvers are told the change was undone and nothing changed.
+- **Crash between commit and apply:** each job's stage (`started`, `recorded`) is kept in the store. On start, before taking new jobs, the agent finishes every `recorded` job or reverts it; a `started` job is looked up in git (its audit entry) and dropped if it was never recorded. The request flow then re-sends approved requests that never got a result; the agent returns the stored outcome by idempotency key, so people are told.
+- **Failure points** in the executor (before record, after record, before apply) make each case testable.
+
 ## Spike S3 results
 
 [Report](../spikes/S3-safe-settings.md), safe-settings 3.0.0:

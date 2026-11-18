@@ -1,7 +1,9 @@
 import type { Job } from '../core/job.js';
 import type { Logger } from '../logger.js';
 import type { JobExecutor } from './agent.js';
+import type { ProgressStore } from '../store/types.js';
 import { OperationError, type GitHubOperations, type ProtectedTargets, type TeamPermission } from './operations.js';
+import type { GitHubNow } from './recorder.js';
 
 /** Policy and form role names → GitHub permission names. */
 const PERMISSION: Readonly<Record<string, TeamPermission>> = { read: 'pull', triage: 'triage', write: 'push', maintain: 'maintain', admin: 'admin' };
@@ -18,6 +20,34 @@ export function toPermission(role: unknown): TeamPermission {
  */
 export interface Recorder {
   record(job: Job): Promise<{ commitSha: string }>;
+  /** Undoes a recorded change that could not be applied (S2-04). */
+  revert?(job: Job, revertsSha: string, reason: string, now: GitHubNow): Promise<{ commitSha: string }>;
+  /** The commit that recorded this job, if it was recorded (used after a crash). */
+  findRecorded?(job: Job): Promise<string | undefined>;
+}
+
+/**
+ * Failure points for tests (S2-04 test notes). Each may throw: an ordinary
+ * error is handled as a real failure would be; a {@link SimulatedCrash} stops
+ * the job as if the process died there.
+ */
+export interface FaultPoints {
+  beforeRecord?(job: Job): void | Promise<void>;
+  afterRecord?(job: Job): void | Promise<void>;
+  beforeApply?(job: Job, attempt: number): void | Promise<void>;
+}
+
+/** Thrown by a fault point to stop a job as if the process had died. */
+export class SimulatedCrash extends Error {
+  constructor(where: string) {
+    super(`simulated crash ${where}`);
+    this.name = 'SimulatedCrash';
+  }
+}
+
+export interface Recovered {
+  readonly job: Job;
+  readonly outcome: { commitSha?: string; links?: Record<string, string>; detail?: string } | { error: string };
 }
 
 const TEAM_ROLES = new Set(['member', 'maintainer']);
@@ -40,8 +70,26 @@ export class GitHubExecutor implements JobExecutor {
       commitUrl?: (sha: string) => string;
       /** Permission the owning team gets on a new repository. */
       owningTeamPermission?: 'push' | 'maintain' | 'admin';
+      /** Jobs between commit and apply, for recovery after a crash. */
+      progress?: ProgressStore;
+      /** Attempts to apply a recorded change, and the waits between them (record 0002). */
+      retry?: { attempts?: number; delaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> };
+      faults?: FaultPoints;
     },
   ) {}
+
+  private get attempts(): number {
+    return this.options.retry?.attempts ?? 3;
+  }
+
+  private delay(attempt: number): number {
+    const delays = this.options.retry?.delaysMs ?? [15_000, 60_000];
+    return delays[Math.min(attempt - 1, delays.length - 1)] ?? 0;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return this.options.retry?.sleep?.(ms) ?? new Promise((r) => setTimeout(r, ms));
+  }
 
   async execute(job: Job): Promise<{ commitSha?: string; links?: Record<string, string>; detail?: string }> {
     this.refuseForbidden(job);
@@ -54,28 +102,123 @@ export class GitHubExecutor implements JobExecutor {
       return { detail: nothingToDo };
     }
 
+    await this.options.progress?.start(job);
     let commitSha: string;
     try {
+      await this.options.faults?.beforeRecord?.(job);
       ({ commitSha } = await this.options.recorder.record(job));
     } catch (e) {
+      if (e instanceof SimulatedCrash) throw e;
+      await this.options.progress?.done(job.id);
       log.error({ err: e }, 'could not record the change; GitHub was not changed');
       throw new OperationError(`Could not record the change in the settings repository, so nothing was changed: ${(e as Error).message}`);
     }
+    await this.options.progress?.recorded(job.id, commitSha);
+    await this.options.faults?.afterRecord?.(job);
+    return this.applyRecorded(job, commitSha);
+  }
 
-    try {
-      const { outcome, url, detail } = await this.apply(job);
-      log.info({ commitSha, outcome }, 'change applied');
-      const links: Record<string, string> = {};
-      if (url) links.repository = url;
-      if (this.options.commitUrl) links.commit = this.options.commitUrl(commitSha);
-      return { commitSha, ...(Object.keys(links).length && { links }), ...(detail && { detail }) };
-    } catch (e) {
-      // Record 0002: retry for up to 10 minutes, then revert the commit. The
-      // retry loop and revert arrive with the recorder (S1-08); for now the
-      // job fails and says the record exists.
-      log.error({ commitSha, err: e }, 'recorded, but the GitHub change failed');
-      throw new OperationError(`Recorded in ${commitSha.slice(0, 7)}, but the GitHub change failed: ${(e as Error).message}`);
+  /**
+   * Applies a recorded change, retrying errors that may pass on another try.
+   * If it still fails, the record is set back to what GitHub has (a revert
+   * commit) and the job fails with a message saying so (record 0002, S2-04).
+   */
+  private async applyRecorded(job: Job, commitSha: string): Promise<{ commitSha: string; links?: Record<string, string>; detail?: string }> {
+    const log = this.options.logger.child({ jobId: job.id, type: job.type, commitSha });
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.attempts; attempt++) {
+      try {
+        await this.options.faults?.beforeApply?.(job, attempt);
+        const { outcome, url, detail } = await this.apply(job);
+        log.info({ outcome, attempt }, 'change applied');
+        await this.options.progress?.done(job.id);
+        const links: Record<string, string> = {};
+        if (url) links.repository = url;
+        if (this.options.commitUrl) links.commit = this.options.commitUrl(commitSha);
+        return { commitSha, ...(Object.keys(links).length && { links }), ...(detail && { detail }) };
+      } catch (e) {
+        if (e instanceof SimulatedCrash) throw e;
+        lastError = e;
+        const retryable = !(e instanceof OperationError);
+        log.warn({ err: e, attempt, retryable }, 'applying the change failed');
+        if (!retryable || attempt === this.attempts) break;
+        await this.sleep(this.delay(attempt));
+      }
     }
+
+    const reason = (lastError as Error).message;
+    if (!this.options.recorder.revert) {
+      throw new OperationError(`Recorded in ${commitSha.slice(0, 7)}, but the GitHub change failed: ${reason}`);
+    }
+    let revertSha: string;
+    try {
+      ({ commitSha: revertSha } = await this.options.recorder.revert(job, commitSha, reason, await this.githubNow(job)));
+    } catch (e) {
+      // Leave the job in progress so the next start tries again.
+      log.error({ err: e }, 'could not revert the record; it will be retried on the next start');
+      throw new OperationError(`The GitHub change failed (${reason}) and undoing it in the record also failed. An administrator should check commit ${commitSha.slice(0, 7)}.`);
+    }
+    await this.options.progress?.done(job.id);
+    log.warn({ revertSha, reason }, 'change could not be applied; record reverted');
+    throw new OperationError(`GitHub could not make the change (${reason}), so it was undone in the record (commit ${revertSha.slice(0, 7)}). Nothing was changed.`);
+  }
+
+  /** What GitHub has now for the thing a job changes; a revert restores the record to it. */
+  private async githubNow(job: Job): Promise<GitHubNow> {
+    const { operations } = this.options;
+    const p = job.params;
+    switch (job.type) {
+      case 'add_collaborator':
+      case 'remove_collaborator': {
+        const permission = await operations.collaboratorPermission({ repository: String(p.repository), username: String(p.username) });
+        return permission ? { permission } : {};
+      }
+      case 'grant_team_repository':
+      case 'revoke_team_repository': {
+        const permission = await operations.teamPermission({ team: String(p.team), repository: String(p.repository) });
+        return permission ? { permission } : {};
+      }
+      case 'create_repository': {
+        const name = String(p.name);
+        const repositoryExists = await operations.repositoryExists(name);
+        if (!repositoryExists || typeof p.team !== 'string' || !p.team) return { repositoryExists };
+        const owningTeamPermission = await operations.teamPermission({ team: p.team, repository: name });
+        return { repositoryExists, ...(owningTeamPermission && { owningTeamPermission }) };
+      }
+      default:
+        return {};
+    }
+  }
+
+  /**
+   * After a restart: finishes or reverts every job that was between commit
+   * and apply when the process stopped (S2-04). A job that never got recorded
+   * is dropped: nothing changed.
+   */
+  async recover(): Promise<Recovered[]> {
+    const progress = this.options.progress;
+    if (!progress) return [];
+    const out: Recovered[] = [];
+    for (const item of await progress.unfinished()) {
+      const log = this.options.logger.child({ jobId: item.job.id, type: item.job.type });
+      let sha = item.commitSha;
+      if (item.stage === 'started') sha = await this.options.recorder.findRecorded?.(item.job);
+      if (!sha) {
+        await progress.done(item.job.id);
+        log.info('unfinished job was never recorded; nothing changed');
+        out.push({ job: item.job, outcome: { error: 'RepoGate stopped before recording the change, so nothing was changed. Please ask again.' } });
+        continue;
+      }
+      try {
+        const outcome = await this.applyRecorded(item.job, sha);
+        log.info({ commitSha: sha }, 'unfinished job completed after restart');
+        out.push({ job: item.job, outcome });
+      } catch (e) {
+        log.warn({ err: e }, 'unfinished job could not be completed after restart');
+        out.push({ job: item.job, outcome: { error: (e as Error).message } });
+      }
+    }
+    return out;
   }
 
   /** Things RepoGate never does, whatever the policy says (Gate A). */

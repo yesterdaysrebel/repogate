@@ -129,6 +129,22 @@ export class RequestFlow {
   }
 
   /**
+   * After a restart: re-sends the job of every request that was approved (or
+   * needed no approval) but never got its result. The agent recognises the
+   * job by its idempotency key and returns the stored or finished result, so
+   * the requester and approvers are told what happened.
+   */
+  async resume(): Promise<number> {
+    let n = 0;
+    for (const p of await this.pending.list()) {
+      if (p.state !== 'decided') continue;
+      n++;
+      this.track(this.run(p, p.decidedBy));
+    }
+    return n;
+  }
+
+  /**
    * Expires requests nobody decided in time: tells the requester, updates the
    * approvers' messages and records the expiry in git. Call periodically.
    */

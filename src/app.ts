@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import type { ChatAdapter } from './adapters/chat/index.js';
 import { SlackAdapter } from './adapters/slack/index.js';
 import { Agent } from './agent/agent.js';
-import { GitHubExecutor } from './agent/executor.js';
+import { GitHubExecutor, type FaultPoints } from './agent/executor.js';
 import { OctokitOperations, ProtectedTargets } from './agent/operations.js';
 import { StorePolicyCheck } from './agent/policy-check.js';
 import { GitHubRecorder } from './agent/recorder.js';
@@ -32,6 +32,10 @@ export interface AppDependencies {
   fetch?: typeof fetch;
   /** Set to false in tests to skip the HTTP health server. */
   healthServer?: boolean;
+  /** Tests: shorter waits between apply attempts. */
+  retry?: { attempts?: number; delaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> };
+  /** Tests: failure points in the executor (S2-04). */
+  faults?: FaultPoints;
 }
 
 /**
@@ -79,6 +83,9 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     recorder,
     protectedTargets,
     logger: agentLog,
+    progress: db.progress(),
+    ...(deps.retry && { retry: deps.retry }),
+    ...(deps.faults && { faults: deps.faults }),
     commitUrl: (sha) => `https://github.com/${org}/${settingsRepository}/commit/${sha}`,
   });
 
@@ -137,9 +144,25 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       // Undecided requests expire (default 24 hours); checked every minute.
       expiryTimer = setInterval(() => void flow.expireOverdue().catch((e: unknown) => cpLog.error({ err: e }, 'could not expire requests')), 60_000);
       expiryTimer.unref();
+      // Finish or revert anything a crash left between commit and apply, then
+      // let the request flow tell people how their approved requests ended.
+      await agent.recoverUnfinished();
       agent.start();
+      await flow.resume();
       await chat.start();
       logger.info({ org, policy: policySource.location, policyCommit: store.current?.commitSha, settings: `${org}/${settingsRepository}@${settingsBranch}`, linking: Boolean(linker) }, 'RepoGate started');
+    },
+    /** Tests only: stop at once, as if the process died; unfinished work is abandoned. */
+    async kill() {
+      await chat.stop().catch(() => undefined);
+      controlPlane.close();
+      await queue.close();
+      await agent.stop();
+      store.stop();
+      if (pruneTimer) clearInterval(pruneTimer);
+      if (expiryTimer) clearInterval(expiryTimer);
+      health?.close();
+      db.close();
     },
     async stop() {
       await chat.stop().catch(() => undefined);

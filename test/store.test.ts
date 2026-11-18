@@ -35,8 +35,8 @@ describe('SqliteStore survives a restart', () => {
 
   it('runs migrations once and records the schema version', () => {
     const path = file();
-    expect(new SqliteStore(path).version).toBe(2);
-    expect(new SqliteStore(path).version).toBe(2);
+    expect(new SqliteStore(path).version).toBe(3);
+    expect(new SqliteStore(path).version).toBe(3);
   });
 
   it('finds chat users from a GitHub login, ignoring case', async () => {
