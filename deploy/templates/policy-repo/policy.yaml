@@ -1,0 +1,25 @@
+# RepoGate policy. Changes need a reviewed pull request (docs/policy.md).
+version: 1
+
+approvers:
+  platform: { github_team: platform-team }        # change to your approving team
+
+rules:
+  # Engineers create private repositories without approval.
+  - action: create_repository
+    who: { github_team: engineering }               # change to your engineers' team
+    visibility: [private]
+    approver: none
+
+  # Read, triage and write on any repository, approved by the platform team.
+  - action: repository_access
+    who: { github_team: engineering }
+    repositories: "*"
+    roles: [read, triage, write]
+    approver: platform
+
+  # Joining these teams, approved by the platform team.
+  - action: team_membership
+    who: { github_team: engineering }
+    teams: [frontend, backend]                      # change to your teams
+    approver: platform

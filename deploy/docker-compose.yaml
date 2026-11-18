@@ -1,0 +1,29 @@
+# RepoGate, self-hosted (Community). See docs/install.md.
+#   docker compose --env-file repogate.env up -d
+#   curl -s localhost:8080/readyz
+services:
+  repogate:
+    image: ghcr.io/yesterdaysrebel/repogate:${REPOGATE_VERSION:-0.2.0}
+    restart: unless-stopped
+    # Run as your own user, so RepoGate can read the owner-only key files and
+    # write ./data. Set REPOGATE_UID and REPOGATE_GID to the output of id -u / id -g.
+    user: "${REPOGATE_UID:-1000}:${REPOGATE_GID:-1000}"
+    env_file: repogate.env
+    environment:
+      REPOGATE_ACCESS_APP_PRIVATE_KEY_FILE: /keys/access.pem
+      REPOGATE_SETTINGS_APP_PRIVATE_KEY_FILE: /keys/settings.pem
+      REPOGATE_STORE_PATH: /data/repogate.db
+    volumes:
+      # Working state (record 0005): pending requests, chat links, job results.
+      - ./data:/data
+      # The two GitHub App private keys, read-only. Keep them owner-only on the host.
+      - ./keys:/keys:ro
+    ports:
+      # Health endpoints only; RepoGate needs no inbound traffic otherwise.
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3

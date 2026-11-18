@@ -21,6 +21,7 @@ import type { Logger } from './logger.js';
 import { GitHubPolicySource } from './policy/github-source.js';
 import { SqliteStore } from './store/sqlite.js';
 import { PolicyStore, type PolicySource } from './policy/store.js';
+import { runStartupChecks, StartupCheckError } from './setup/checks.js';
 
 /** Things a test can replace. Production builds them from the configuration. */
 export interface AppDependencies {
@@ -36,6 +37,8 @@ export interface AppDependencies {
   retry?: { attempts?: number; delaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> };
   /** Tests: failure points in the executor (S2-04). */
   faults?: FaultPoints;
+  /** Tests with fake clients: skip the start-up checks (they need real app installations). */
+  startupChecks?: boolean;
 }
 
 /**
@@ -45,6 +48,9 @@ export interface AppDependencies {
 export async function buildApp(config: Config, logger: Logger, deps: AppDependencies = {}) {
   const { org, policyRepository, policyBranch, settingsRepository, settingsBranch, accessApp, settingsApp } = config.github;
   const agentLog = logger.child({ part: 'agent' });
+  // Switches decided at start; shared by the request flow and the executor.
+  const features = { teamChanges: true };
+  let startupWarnings: readonly string[] = [];
   // Working state that survives a restart (record 0005). Grants and audit are in git.
   const db = new SqliteStore(config.store.path);
   const cpLog = logger.child({ part: 'control-plane' });
@@ -84,6 +90,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     protectedTargets,
     logger: agentLog,
     progress: db.progress(),
+    features,
     ...(deps.retry && { retry: deps.retry }),
     ...(deps.faults && { faults: deps.faults }),
     commitUrl: (sha) => `https://github.com/${org}/${settingsRepository}/commit/${sha}`,
@@ -121,9 +128,19 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     // will ask the agent through the queue.
     repositories: { exists: (name) => operations.repositoryExists(name) },
     pending: db.pending(),
+    features,
   });
 
+  // GitHub reachability for /readyz: a light call every minute.
+  let github: { ok: boolean; state: string } = { ok: false, state: 'not checked yet' };
+  const probeGitHub = () =>
+    accessClient
+      .request('GET /rate_limit')
+      .then((r) => (github = { ok: true, state: `reachable (${r.data.resources.core.remaining} calls left this hour)` }))
+      .catch((e: unknown) => (github = { ok: false, state: `unreachable: ${(e as Error).message}` }));
+  let probeTimer: NodeJS.Timeout | undefined;
   const checks: HealthCheck[] = [
+    { name: 'github', check: () => github },
     { name: 'policy', check: () => (store.current ? { ok: true, state: `loaded ${store.current.commitSha.slice(0, 7)}` } : { ok: false, state: store.error ?? 'not loaded' }) },
     ...(chat instanceof SlackAdapter ? [{ name: 'slack', check: () => ({ ok: chat.connectionState === 'connected', state: chat.connectionState }) }] : []),
   ];
@@ -136,8 +153,24 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
     chat,
     identities,
     async start() {
+      if (deps.startupChecks !== false) {
+        const result = await runStartupChecks({ accessClient, settingsClient, org, policyRepository, settingsRepository, sameApp: accessApp.appId === settingsApp.appId, logger: agentLog });
+        startupWarnings = result.warnings;
+        if (result.accessKind === 'access-no-members') {
+          features.teamChanges = false;
+          logger.info('the access app has no Members permission: team changes are turned off');
+        }
+        if (result.problems.length) {
+          if (!config.setup.allowInsecure) throw new StartupCheckError(result.problems);
+          for (const p of result.problems) logger.warn({ problem: p }, 'start-up check failed; starting anyway because REPOGATE_ALLOW_INSECURE_SETUP is set');
+          startupWarnings = [...result.problems, ...startupWarnings];
+        }
+      }
       await store.start(); // refuses an unprotected policy branch (record 0003)
-      if (deps.healthServer !== false) health = await startHealthServer({ port: config.health.port, checks });
+      await probeGitHub();
+      probeTimer = setInterval(() => void probeGitHub(), 60_000);
+      probeTimer.unref();
+      if (deps.healthServer !== false) health = await startHealthServer({ port: config.health.port, ready: checks, warnings: () => startupWarnings });
       void pruneResults();
       pruneTimer = setInterval(() => void pruneResults(), 86_400_000);
       pruneTimer.unref();
@@ -161,6 +194,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       store.stop();
       if (pruneTimer) clearInterval(pruneTimer);
       if (expiryTimer) clearInterval(expiryTimer);
+      if (probeTimer) clearInterval(probeTimer);
       health?.close();
       db.close();
     },
@@ -173,6 +207,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       store.stop();
       if (pruneTimer) clearInterval(pruneTimer);
       if (expiryTimer) clearInterval(expiryTimer);
+      if (probeTimer) clearInterval(probeTimer);
       health?.close();
       db.close();
     },

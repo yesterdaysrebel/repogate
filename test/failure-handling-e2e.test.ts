@@ -49,6 +49,7 @@ function config(storePath: string): Config {
     store: { path: storePath },
     approvals: { timeoutMs: 86_400_000 },
     policy: { path: 'policy.yaml', allowUnprotected: false },
+    setup: { allowInsecure: false },
   };
 }
 
@@ -80,7 +81,7 @@ async function start(w: ReturnType<typeof world>, opts: { faults?: FaultPoints }
     accessClient,
     settingsClient,
     policySource: source,
-    healthServer: false,
+    healthServer: false, startupChecks: false,
     retry: { attempts: 3, delaysMs: [0], sleep: async () => undefined },
     ...(opts.faults && { faults: opts.faults }),
   });

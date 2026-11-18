@@ -45,6 +45,7 @@ describe('loadConfig', () => {
       store: { path: '/data/repogate.db' },
       approvals: { timeoutMs: 86_400_000 },
       policy: { path: 'policy.yaml', allowUnprotected: false },
+      setup: { allowInsecure: false },
     });
   });
 

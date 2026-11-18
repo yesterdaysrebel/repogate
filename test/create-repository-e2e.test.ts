@@ -34,6 +34,7 @@ const config: Config = {
   store: { path: ':memory:' },
   approvals: { timeoutMs: 86_400_000 },
   policy: { path: 'policy.yaml', allowUnprotected: false },
+  setup: { allowInsecure: false },
 };
 
 class TextPolicySource implements PolicySource {
@@ -68,12 +69,12 @@ async function setup(controlPlanePolicyText = POLICY, agentPolicyText = POLICY) 
   const settingsClient = new Octokit({ auth: 'ghs_settings', ...clientOptions(logger, { ...opts, fetch: settings.fetch }) });
   const chat = new FakeChatAdapter();
 
-  const app = await buildApp(config, logger, { chat, accessClient, settingsClient, policySource: new TextPolicySource(agentPolicyText), healthServer: false });
+  const app = await buildApp(config, logger, { chat, accessClient, settingsClient, policySource: new TextPolicySource(agentPolicyText), healthServer: false, startupChecks: false });
   // The control plane and agent share one policy store in the all-in-one
   // edition. To model them disagreeing (a forged or stale job), the test can
   // swap the control plane's policy afterwards.
   if (controlPlanePolicyText !== agentPolicyText) {
-    const cpApp = await buildApp(config, logger, { chat: new FakeChatAdapter(), accessClient, settingsClient, policySource: new TextPolicySource(controlPlanePolicyText), healthServer: false });
+    const cpApp = await buildApp(config, logger, { chat: new FakeChatAdapter(), accessClient, settingsClient, policySource: new TextPolicySource(controlPlanePolicyText), healthServer: false, startupChecks: false });
     await cpApp.store.start();
     cpApp.store.stop();
     (app.flow as unknown as { options: { policy: unknown } }).options.policy = (cpApp.flow as unknown as { options: { policy: unknown } }).options.policy;

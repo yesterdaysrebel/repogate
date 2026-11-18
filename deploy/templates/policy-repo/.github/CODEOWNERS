@@ -1,0 +1,3 @@
+# Every change to the RepoGate policy needs a review from the approving team.
+# With "Require review from code owners" in the branch ruleset, no bot's approval can count.
+* @YOUR-ORG/platform-team

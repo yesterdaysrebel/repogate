@@ -19,4 +19,6 @@ COPY --from=build --chown=node:node /app/dist ./dist
 RUN mkdir -p /data && chown node:node /data
 VOLUME ["/data"]
 USER node
+# Liveness only; readiness (GitHub, Slack, policy) is /readyz.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD wget -q -O /dev/null "http://127.0.0.1:${REPOGATE_HEALTH_PORT:-8080}/healthz" || exit 1
 ENTRYPOINT ["node", "dist/main.js"]

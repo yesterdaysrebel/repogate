@@ -35,6 +35,11 @@ export class FakeGitHub {
   /** Logins in the organization; others get invitations. */
   readonly orgMembers = new Set<string>();
   token = 'ghs_FAKE_INSTALLATION_TOKEN_123';
+  /** What the app installation reports (start-up checks). */
+  installationPermissions: Record<string, string> = { administration: 'write', members: 'write', metadata: 'read' };
+  repositorySelection: 'all' | 'selected' = 'selected';
+  /** Repositories the installation can reach (for GET /installation/repositories). */
+  installationRepos: string[] = [];
 
   constructor(readonly org = 'acme') {}
 
@@ -53,20 +58,25 @@ export class FakeGitHub {
     const headers = new Headers(init?.headers);
     this.requests.push({ method, path, authorization: headers.get('authorization') });
 
+    // Real responses carry their URL; Octokit's pagination reads it.
+    const withUrl = (res: Response) => Object.defineProperty(res, 'url', { value: url.toString() });
     const failure = this.failures.find((f) => f.times > 0 && f.method === method && path.startsWith(f.path));
     if (failure) {
       failure.times -= 1;
       if (failure.afterApplying) this.handle(method, path, init);
-      return this.json(failure.status, { message: `Injected ${failure.status}` });
+      return withUrl(this.json(failure.status, { message: `Injected ${failure.status}` }));
     }
-    return this.handle(method, path, init);
+    return withUrl(this.handle(method, path, init));
   }) as typeof fetch;
 
   private handle(method: string, path: string, init?: RequestInit): Response {
     const org = this.org;
     if (method === 'GET' && path === `/orgs/${org}/installation`) return this.json(200, { id: 42, app_slug: 'repogate-test' });
     if (method === 'POST' && path === '/app/installations/42/access_tokens') {
-      return this.json(201, { token: this.token, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: {}, repository_selection: 'selected' });
+      return this.json(201, { token: this.token, expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: this.installationPermissions, repository_selection: this.repositorySelection });
+    }
+    if (method === 'GET' && path === '/installation/repositories') {
+      return this.json(200, { total_count: this.installationRepos.length, repositories: this.installationRepos.map((name) => ({ name, full_name: `${this.org}/${name}` })) });
     }
     if (method === 'POST' && path === `/orgs/${org}/repos`) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { name: string; visibility?: FakeRepo['visibility'] };

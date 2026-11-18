@@ -52,7 +52,7 @@ new RequestFlow({
 
 await startHealthServer({
   port: Number(process.env.HEALTH_PORT ?? 8080),
-  checks: [{ name: 'slack', check: () => ({ ok: chat.connectionState === 'connected', state: chat.connectionState }) }],
+  ready: [{ name: 'slack', check: () => ({ ok: chat.connectionState === 'connected', state: chat.connectionState }) }],
 });
 await chat.start();
 logger.info('Slack demo running: try /repogate help, /repogate link, /repogate create-repo');
