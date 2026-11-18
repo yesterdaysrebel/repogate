@@ -10,5 +10,6 @@ Each record is a short decision document: context, options considered, decision,
 | [0002](0002-commit-then-apply.md) | Commit then apply | Accepted at Gate A |
 | [0003](0003-github-apps.md) | GitHub Apps and permissions | Accepted at Gate A |
 | [0004](0004-chat-adapter-interface.md) | Chat adapter interface | Accepted at Gate A |
-
-Records 5 to 7 (storage, file formats, licensing) are due in Sprint 1.
+| [0005](0005-storage.md) | Storage | Proposed |
+| [0006](0006-file-formats.md) | File formats | Proposed |
+| [0007](0007-licensing.md) | Licensing | Proposed; the `ee/` licence waits for the owner (due 1 Feb 2027) |
