@@ -1,0 +1,18 @@
+{
+  "name": "RepoGate settings (rename me)",
+  "url": "https://github.com/yesterdaysrebel/repogate",
+  "description": "RepoGate settings app: records every change in the settings repository and reads the policy. Install on the settings and policy repositories only.",
+  "hook_attributes": {
+    "url": "https://example.invalid/repogate-has-no-webhook",
+    "active": false
+  },
+  "redirect_url": "http://localhost:3000/callback",
+  "public": false,
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "default_events": [],
+  "default_permissions": {
+    "contents": "write",
+    "metadata": "read"
+  }
+}

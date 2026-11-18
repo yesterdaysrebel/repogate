@@ -1,0 +1,19 @@
+{
+  "name": "RepoGate access (rename me)",
+  "url": "https://github.com/yesterdaysrebel/repogate",
+  "description": "RepoGate access app: creates repositories and changes access. Install on selected repositories, not the policy or settings repository.",
+  "hook_attributes": {
+    "url": "https://example.invalid/repogate-has-no-webhook",
+    "active": false
+  },
+  "redirect_url": "http://localhost:3000/callback",
+  "public": false,
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "default_events": [],
+  "default_permissions": {
+    "administration": "write",
+    "members": "write",
+    "metadata": "read"
+  }
+}

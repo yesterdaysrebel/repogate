@@ -47,6 +47,7 @@ const config: Config = {
   store: { path: ':memory:' },
   approvals: { timeoutMs: 86_400_000 },
   policy: { path: 'policy.yaml', allowUnprotected: false },
+  setup: { allowInsecure: false },
 };
 
 const source: PolicySource = { location: 'acme/repogate-policy@main:policy.yaml', fetch: async () => ({ text: POLICY, commitSha: 'p1' }), protection: async () => ({ protected: true, detail: 'pull_request' }) };
@@ -74,7 +75,7 @@ async function setup() {
   const accessClient = new Octokit({ auth: 'a', ...clientOptions(logger, { ...opts, fetch: gh.fetch }) });
   const settingsClient = new Octokit({ auth: 's', ...clientOptions(logger, { ...opts, fetch: settings.fetch }) });
   const chat = new FakeChatAdapter();
-  const app = await buildApp(config, logger, { chat, accessClient, settingsClient, policySource: source, healthServer: false });
+  const app = await buildApp(config, logger, { chat, accessClient, settingsClient, policySource: source, healthServer: false, startupChecks: false });
   await app.start();
   stop = () => app.stop();
   await app.identities.link('W-TEST', 'U-ALICE', 'alice');

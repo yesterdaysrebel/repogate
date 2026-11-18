@@ -47,6 +47,10 @@ const ConfigSchema = z.object({
     /** Run even if the policy branch is unprotected (record 0003). Not recommended. */
     allowUnprotected: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]),
   }),
+  setup: z.object({
+    /** Start despite failed start-up checks (one app for both roles, etc.). Test setups only. */
+    allowInsecure: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]),
+  }),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -73,6 +77,7 @@ const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string; opt
   { path: 'approvals.channel', env: 'REPOGATE_APPROVAL_CHANNEL', optional: true },
   { path: 'policy.path', env: 'REPOGATE_POLICY_PATH', default: 'policy.yaml' },
   { path: 'policy.allowUnprotected', env: 'REPOGATE_ALLOW_UNPROTECTED_POLICY', default: 'false' },
+  { path: 'setup.allowInsecure', env: 'REPOGATE_ALLOW_INSECURE_SETUP', default: 'false' },
 ];
 
 export class ConfigError extends Error {

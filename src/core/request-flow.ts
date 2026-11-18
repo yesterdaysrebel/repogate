@@ -115,6 +115,8 @@ export class RequestFlow {
       /** Undecided requests expire after this long (default 24 hours). */
       approvalTimeoutMs?: number;
       now?: () => Date;
+      /** Shared switches; team changes are off when the access app has no Members permission. */
+      features?: { teamChanges: boolean };
     },
   ) {
     this.pending = options.pending ?? new InMemoryPendingStore();
@@ -192,6 +194,10 @@ export class RequestFlow {
         return;
       case 'team':
       case 'team-member':
+        if (this.options.features?.teamChanges === false) {
+          await this.tell(e.context.user.id, { title: 'Team changes are turned off', text: 'This RepoGate is installed without the Members permission, so it cannot change team membership. Ask a GitHub organization owner.', status: 'info' });
+          return;
+        }
         await this.options.chat.openForm(e.trigger, TEAM_FORM_DEF);
         return;
       case 'access':

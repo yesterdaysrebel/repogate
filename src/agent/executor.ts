@@ -75,6 +75,8 @@ export class GitHubExecutor implements JobExecutor {
       /** Attempts to apply a recorded change, and the waits between them (record 0002). */
       retry?: { attempts?: number; delaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> };
       faults?: FaultPoints;
+      /** Shared switches; team changes are off when the access app has no Members permission. */
+      features?: { teamChanges: boolean };
     },
   ) {}
 
@@ -226,6 +228,9 @@ export class GitHubExecutor implements JobExecutor {
     const p = job.params;
     if ('organization_role' in p || 'org_role' in p) {
       throw new OperationError('RepoGate does not change organization roles');
+    }
+    if ((job.type === 'add_team_member' || job.type === 'remove_team_member') && this.options.features?.teamChanges === false) {
+      throw new OperationError('Team changes are turned off: the access app has no Members permission');
     }
     if (job.type === 'add_team_member' && p.role !== undefined && !TEAM_ROLES.has(String(p.role))) {
       throw new OperationError(`Team role ${String(p.role)} is not allowed; use member or maintainer`);
