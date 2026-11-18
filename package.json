@@ -1,6 +1,6 @@
 {
   "name": "repogate",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Ask for GitHub changes and temporary access from chat; approved, recorded in git, removed on expiry.",
   "license": "Apache-2.0",
