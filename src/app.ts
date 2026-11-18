@@ -66,7 +66,14 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
 
   const protectedTargets = new ProtectedTargets([policyRepository, settingsRepository]);
   const operations = new OctokitOperations({ client: accessClient, org, protectedTargets });
-  const recorder = new GitHubRecorder({ client: settingsClient, owner: org, repo: settingsRepository, branch: settingsBranch, logger: agentLog });
+  const recorder = new GitHubRecorder({
+    client: settingsClient,
+    owner: org,
+    repo: settingsRepository,
+    branch: settingsBranch,
+    logger: agentLog,
+    currentAccess: (repository) => operations.repositoryAccess(repository),
+  });
   const executor = new GitHubExecutor({
     operations,
     recorder,

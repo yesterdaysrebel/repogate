@@ -55,8 +55,15 @@ export interface JobSubmitter {
 
 export const CREATE_REPOSITORY_FORM = 'create_repository';
 export const DENY_NOTE_FORM = 'deny_note';
-/** Roles whose approval must be re-confirmed with GitHub (threat model T4). */
-const HIGH_RISK_ROLES = new Set(['admin', 'maintain']);
+export const TEAM_FORM = 'team_membership';
+export const ACCESS_FORM = 'repository_access';
+/**
+ * Roles whose approval must be re-confirmed with GitHub (threat model T4).
+ * A team maintainer can add people to the team, so it counts too.
+ */
+const HIGH_RISK_ROLES = new Set(['admin', 'maintain', 'maintainer']);
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const ROLES = ['read', 'triage', 'write', 'maintain', 'admin'] as const;
 const DEFAULT_APPROVAL_TIMEOUT_MS = 24 * 3_600_000;
 
 function describeDuration(ms: number): string {
@@ -75,7 +82,7 @@ const TEMPLATE = /^([A-Za-z0-9-]{1,39}\/)?[A-Za-z0-9._-]{1,100}$/;
 
 const HELP: MessageContent = {
   title: 'RepoGate commands',
-  text: '/repogate create-repo: ask for a new repository\n/repogate link: link your GitHub account (once)\n/repogate help: this message',
+  text: '/repogate create-repo: ask for a new repository\n/repogate access: give, change or remove access to a repository\n/repogate team: add or remove someone from a team\n/repogate link: link your GitHub account (once)\n/repogate help: this message',
   status: 'info',
 };
 
@@ -167,6 +174,14 @@ export class RequestFlow {
       case 'repo':
         await this.options.chat.openForm(e.trigger, this.createRepositoryForm(e.context));
         return;
+      case 'team':
+      case 'team-member':
+        await this.options.chat.openForm(e.trigger, TEAM_FORM_DEF);
+        return;
+      case 'access':
+      case 'repo-access':
+        await this.options.chat.openForm(e.trigger, ACCESS_FORM_DEF);
+        return;
       default:
         await this.tell(e.context.user.id, { ...HELP, title: `Unknown command "${e.subcommand}"` });
     }
@@ -177,6 +192,7 @@ export class RequestFlow {
       this.track(this.decide(e.context, e.metadata ?? '', 'deny', e.values.note?.trim() || undefined));
       return { ok: true };
     }
+    if (e.formId === TEAM_FORM || e.formId === ACCESS_FORM) return this.onChangeForm(e);
     if (e.formId !== CREATE_REPOSITORY_FORM) return { ok: false, errors: { _form: 'Unknown form' } };
 
     const name = e.values.name?.trim() ?? '';
@@ -209,6 +225,53 @@ export class RequestFlow {
       ...(reason ? { reason } : {}),
     };
     // Answer the form straight away; the rest happens after the acknowledgement.
+    this.track(this.process(request, e.context.user.id));
+    return { ok: true };
+  }
+
+  /** Team membership and repository access forms. */
+  private async onChangeForm(e: FormSubmitEvent): Promise<FormResponse> {
+    const v = e.values;
+    const errors: Record<string, string> = {};
+    let type: JobType;
+    let params: Record<string, string>;
+
+    if (e.formId === TEAM_FORM) {
+      const team = v.team?.trim().toLowerCase() ?? '';
+      const username = v.person?.trim().replace(/^@/, '') ?? '';
+      if (!TEAM_SLUG.test(team)) errors.team = "Enter the team slug, as in the team's URL (for example platform-team).";
+      if (!LOGIN.test(username)) errors.person = 'Enter a GitHub login.';
+      if (v.action !== 'add' && v.action !== 'remove') errors.action = 'Choose add or remove.';
+      const role = v.role === 'maintainer' ? 'maintainer' : 'member';
+      if (Object.keys(errors).length) return { ok: false, errors };
+      type = v.action === 'add' ? 'add_team_member' : 'remove_team_member';
+      params = v.action === 'add' ? { team, username, role } : { team, username };
+    } else {
+      const repository = v.repository?.trim() ?? '';
+      const kind = v.grantee_kind === 'team' ? 'team' : 'person';
+      const grantee = v.grantee?.trim().replace(/^@/, '') ?? '';
+      const role = v.role ?? '';
+      if (!REPO_NAME.test(repository)) errors.repository = 'Enter a repository name.';
+      if (kind === 'team' ? !TEAM_SLUG.test(grantee.toLowerCase()) : !LOGIN.test(grantee)) errors.grantee = kind === 'team' ? 'Enter a team slug.' : 'Enter a GitHub login.';
+      if (v.action !== 'grant' && v.action !== 'remove') errors.action = 'Choose give or remove.';
+      if (v.action === 'grant' && !(ROLES as readonly string[]).includes(role)) errors.role = 'Choose a role.';
+      if (!errors.repository && this.options.repositories) {
+        try {
+          if (!(await this.options.repositories.exists(repository))) errors.repository = `${repository} does not exist.`;
+        } catch (err) {
+          this.options.logger.warn({ err }, 'could not check whether the repository exists');
+        }
+      }
+      if (Object.keys(errors).length) return { ok: false, errors };
+      const granting = v.action === 'grant';
+      type = kind === 'team' ? (granting ? 'grant_team_repository' : 'revoke_team_repository') : granting ? 'add_collaborator' : 'remove_collaborator';
+      params = { repository, ...(kind === 'team' ? { team: grantee.toLowerCase() } : { username: grantee }), ...(granting ? { role } : {}) };
+    }
+
+    const login = await this.options.identities.githubLogin(e.context.workspaceId, e.context.user.id);
+    if (!login) return { ok: false, errors: { [e.formId === TEAM_FORM ? 'team' : 'repository']: 'Link your GitHub account first: /repogate link' } };
+    const reason = v.reason?.trim();
+    const request: ChangeRequest = { id: this.options.newId?.() ?? randomUUID(), type, params, requester: login, ...(reason ? { reason } : {}) };
     this.track(this.process(request, e.context.user.id));
     return { ok: true };
   }
@@ -340,7 +403,9 @@ export class RequestFlow {
     }
     const detail =
       result.status === 'applied'
-        ? `Done${result.commitSha ? ` (recorded in commit ${result.commitSha.slice(0, 7)})` : ''}`
+        ? result.commitSha
+          ? `Done (recorded in commit ${result.commitSha.slice(0, 7)})${result.detail ? `. ${result.detail}` : ''}`
+          : (result.detail ?? 'Done')
         : (result.reason ?? result.status);
     const base = this.describe(request, result.status, detail);
     const linkFields = [
@@ -382,15 +447,41 @@ export class RequestFlow {
   }
 
   private describe(request: ChangeRequest, status: MessageContent['status'] & string, detail: string): MessageContent {
-    const fields = [
-      { label: 'Repository', value: request.params.name ?? '' },
-      { label: 'Visibility', value: request.params.visibility ?? '' },
-      ...(request.params.team ? [{ label: 'Owning team', value: request.params.team }] : []),
-      ...(request.params.template ? [{ label: 'Template', value: request.params.template }] : []),
-      { label: 'Requested by', value: request.requester },
-      ...(request.reason ? [{ label: 'Why', value: request.reason }] : []),
-    ];
-    return { title: `Create repository ${request.params.name ?? ''}`, text: detail, fields, status, summary: `${detail}: create repository ${request.params.name ?? ''}` };
+    const p = request.params;
+    const who = p.username ?? (p.team && request.type !== 'add_team_member' && request.type !== 'remove_team_member' ? `team ${p.team}` : '');
+    let title: string;
+    let fields: Array<{ label: string; value: string }>;
+    switch (request.type) {
+      case 'add_team_member':
+        title = `Add ${p.username} to team ${p.team} as ${p.role ?? 'member'}`;
+        fields = [{ label: 'Team', value: p.team ?? '' }, { label: 'Person', value: p.username ?? '' }, { label: 'Team role', value: p.role ?? 'member' }];
+        break;
+      case 'remove_team_member':
+        title = `Remove ${p.username} from team ${p.team}`;
+        fields = [{ label: 'Team', value: p.team ?? '' }, { label: 'Person', value: p.username ?? '' }];
+        break;
+      case 'add_collaborator':
+      case 'grant_team_repository':
+        title = `Give ${who} ${p.role} access to ${p.repository}`;
+        fields = [{ label: 'Repository', value: p.repository ?? '' }, { label: request.type === 'add_collaborator' ? 'Person' : 'Team', value: p.username ?? p.team ?? '' }, { label: 'Role', value: p.role ?? '' }];
+        break;
+      case 'remove_collaborator':
+      case 'revoke_team_repository':
+        title = `Remove ${who}'s access to ${p.repository}`;
+        fields = [{ label: 'Repository', value: p.repository ?? '' }, { label: request.type === 'remove_collaborator' ? 'Person' : 'Team', value: p.username ?? p.team ?? '' }];
+        break;
+      default:
+        title = `Create repository ${p.name ?? ''}`;
+        fields = [
+          { label: 'Repository', value: p.name ?? '' },
+          { label: 'Visibility', value: p.visibility ?? '' },
+          ...(p.team ? [{ label: 'Owning team', value: p.team }] : []),
+          ...(p.template ? [{ label: 'Template', value: p.template }] : []),
+        ];
+    }
+    fields.push({ label: 'Requested by', value: request.requester });
+    if (request.reason) fields.push({ label: 'Why', value: request.reason });
+    return { title, text: detail, fields, status, summary: `${detail}: ${title}` };
   }
 
   private async loginOrPrompt(context: ChatContext): Promise<string | undefined> {
@@ -454,3 +545,44 @@ export class RequestFlow {
     void p.finally(() => this.background.delete(p));
   }
 }
+
+const REASON_FIELD = { kind: 'text', id: 'reason', label: 'Why', required: false, multiline: true, maxLength: 500 } as const;
+
+const TEAM_FORM_DEF: Form = {
+  id: TEAM_FORM,
+  title: 'Team membership',
+  submitLabel: 'Request',
+  fields: [
+    { kind: 'text', id: 'team', label: 'Team', required: true, maxLength: 100, hint: 'Team slug, as in the team URL.' },
+    { kind: 'text', id: 'person', label: 'Person', required: true, maxLength: 40, hint: 'GitHub login.' },
+    { kind: 'select', id: 'action', label: 'Change', required: true, initial: 'add', choices: [{ value: 'add', label: 'Add to the team' }, { value: 'remove', label: 'Remove from the team' }] },
+    { kind: 'select', id: 'role', label: 'Team role (when adding)', required: false, initial: 'member', choices: [{ value: 'member', label: 'Member' }, { value: 'maintainer', label: 'Maintainer' }] },
+    REASON_FIELD,
+  ],
+};
+
+const ACCESS_FORM_DEF: Form = {
+  id: ACCESS_FORM,
+  title: 'Repository access',
+  submitLabel: 'Request',
+  fields: [
+    { kind: 'text', id: 'repository', label: 'Repository', required: true, maxLength: 100 },
+    { kind: 'select', id: 'grantee_kind', label: 'For', required: true, initial: 'person', choices: [{ value: 'person', label: 'A person' }, { value: 'team', label: 'A team' }] },
+    { kind: 'text', id: 'grantee', label: 'Who', required: true, maxLength: 100, hint: 'GitHub login, or team slug.' },
+    { kind: 'select', id: 'action', label: 'Change', required: true, initial: 'grant', choices: [{ value: 'grant', label: 'Give or change access' }, { value: 'remove', label: 'Remove access' }] },
+    {
+      kind: 'select',
+      id: 'role',
+      label: 'Role (when giving access)',
+      required: false,
+      choices: [
+        { value: 'read', label: 'Read' },
+        { value: 'triage', label: 'Triage' },
+        { value: 'write', label: 'Write' },
+        { value: 'maintain', label: 'Maintain' },
+        { value: 'admin', label: 'Admin' },
+      ],
+    },
+    REASON_FIELD,
+  ],
+};

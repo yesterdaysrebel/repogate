@@ -28,6 +28,12 @@ export class FakeGitHub {
   /** GitHub login → team slugs, for the GraphQL team lookup. */
   readonly teamsOf = new Map<string, string[]>();
   readonly teams = new Set<string>();
+  /** Repository name → login → permission (direct collaborators). */
+  readonly collaborators = new Map<string, Map<string, string>>();
+  /** Team slug → login → role. */
+  readonly memberships = new Map<string, Map<string, 'member' | 'maintainer'>>();
+  /** Logins in the organization; others get invitations. */
+  readonly orgMembers = new Set<string>();
   token = 'ghs_FAKE_INSTALLATION_TOKEN_123';
 
   constructor(readonly org = 'acme') {}
@@ -83,6 +89,56 @@ export class FakeGitHub {
       const body = JSON.parse(String(init?.body ?? '{}')) as { permission?: string };
       if (!this.teamAccess.has(team)) this.teamAccess.set(team, new Map());
       this.teamAccess.get(team)!.set(repo.toLowerCase(), body.permission ?? 'pull');
+      return new Response(null, { status: 204 });
+    }
+    const collab = path.match(new RegExp(`^/repos/${org}/([^/]+)/collaborators(?:/([^/]+))?$`));
+    if (collab) {
+      const repo = collab[1]!.toLowerCase();
+      if (!this.repos.has(repo)) return this.json(404, { message: 'Not Found' });
+      if (!this.collaborators.has(repo)) this.collaborators.set(repo, new Map());
+      const list = this.collaborators.get(repo)!;
+      const user = collab[2]?.toLowerCase();
+      if (method === 'GET' && !user) {
+        const roleName: Record<string, string> = { pull: 'read', triage: 'triage', push: 'write', maintain: 'maintain', admin: 'admin' };
+        return this.json(200, [...list].map(([login, perm]) => ({ login, role_name: roleName[perm], permissions: { pull: true, push: perm === 'push' || perm === 'maintain' || perm === 'admin', admin: perm === 'admin' } })));
+      }
+      if (method === 'PUT' && user) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { permission?: string };
+        list.set(user, body.permission ?? 'push');
+        return new Response(this.orgMembers.has(user) ? null : JSON.stringify({ id: 1 }), { status: this.orgMembers.has(user) ? 204 : 201 });
+      }
+      if (method === 'DELETE' && user) {
+        list.delete(user);
+        return new Response(null, { status: 204 });
+      }
+    }
+    const membership = path.match(new RegExp(`^/orgs/${org}/teams/([^/]+)/memberships/([^/]+)$`));
+    if (membership) {
+      const [, team, user] = membership as unknown as [string, string, string];
+      if (!this.teams.has(team)) return this.json(404, { message: 'Not Found' });
+      if (!this.memberships.has(team)) this.memberships.set(team, new Map());
+      const list = this.memberships.get(team)!;
+      const login = user.toLowerCase();
+      if (method === 'GET') return list.has(login) ? this.json(200, { role: list.get(login), state: 'active' }) : this.json(404, { message: 'Not Found' });
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { role?: 'member' | 'maintainer' };
+        list.set(login, body.role ?? 'member');
+        return this.json(200, { role: body.role ?? 'member', state: this.orgMembers.has(login) ? 'active' : 'pending' });
+      }
+      if (method === 'DELETE') {
+        list.delete(login);
+        return new Response(null, { status: 204 });
+      }
+    }
+    const repoTeams = path.match(new RegExp(`^/repos/${org}/([^/]+)/teams$`));
+    if (method === 'GET' && repoTeams) {
+      const repo = repoTeams[1]!.toLowerCase();
+      const out = [...this.teamAccess].filter(([, repos]) => repos.has(repo)).map(([slug, repos]) => ({ slug, permission: repos.get(repo) }));
+      return this.json(200, out);
+    }
+    if (method === 'DELETE' && teamRepo) {
+      const [, team, repo] = teamRepo as unknown as [string, string, string];
+      this.teamAccess.get(team)?.delete(repo.toLowerCase());
       return new Response(null, { status: 204 });
     }
     const m = path.match(new RegExp(`^/repos/${org}/([^/]+)$`));

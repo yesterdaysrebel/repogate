@@ -19,6 +19,8 @@ export interface PolicyRequest {
   readonly team?: string;
   /** Uses the emergency block instead of the rules. */
   readonly emergency?: boolean;
+  /** Removing access: the same rules apply, but the role is not checked. */
+  readonly removal?: boolean;
 }
 
 export type Verdict =
@@ -64,11 +66,11 @@ function describe(req: PolicyRequest): string {
     case 'archive_repository':
       return `archive ${req.repository ?? 'a repository'}`;
     case 'repository_access':
-      return `${req.role ?? ''} access to ${req.repository ?? 'a repository'}`;
+      return req.removal ? `removing access to ${req.repository ?? 'a repository'}` : `${req.role ?? ''} access to ${req.repository ?? 'a repository'}`;
     case 'temporary_access':
       return `${req.role ?? ''} access to ${req.repository ?? 'a repository'} for ${req.durationMs ? formatDuration(req.durationMs) : 'an unstated time'}`;
     case 'team_membership':
-      return `membership of team ${req.team ?? ''}`;
+      return req.removal ? `removing someone from team ${req.team ?? ''}` : `membership of team ${req.team ?? ''}`;
   }
 }
 
@@ -82,6 +84,7 @@ function mismatch(rule: Rule, req: PolicyRequest): string | undefined {
     case 'repository_access':
     case 'temporary_access': {
       if (!matchesName(rule.repositories, req.repository)) return `repository ${req.repository ?? '(none)'} is not covered`;
+      if (req.removal) return undefined;
       if (!req.role || !rule.roles?.includes(req.role)) return `role ${req.role ?? '(none)'} is not one of ${rule.roles?.join(', ')}`;
       if (req.action === 'temporary_access') {
         if (req.durationMs === undefined || req.durationMs <= 0) return 'a duration is required';

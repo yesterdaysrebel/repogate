@@ -13,7 +13,7 @@ export interface PolicyCheck {
 
 /** Applies an allowed job: commit to the settings repository, then call GitHub (record 0002). */
 export interface JobExecutor {
-  execute(job: Job): Promise<{ commitSha?: string; links?: Readonly<Record<string, string>> }>;
+  execute(job: Job): Promise<{ commitSha?: string; links?: Readonly<Record<string, string>>; detail?: string }>;
 }
 
 /** Until the policy engine exists (S1-06), the agent refuses everything. */
@@ -84,8 +84,8 @@ export class Agent {
         result = this.result(job, 'refused', decision.reason);
       } else {
         try {
-          const { commitSha, links } = await this.options.executor.execute(job);
-          result = { ...this.result(job, 'applied', undefined, commitSha), ...(links && { links }) };
+          const { commitSha, links, detail } = await this.options.executor.execute(job);
+          result = { ...this.result(job, 'applied', undefined, commitSha), ...(links && { links }), ...(detail && { detail }) };
         } catch (e) {
           result = this.result(job, 'failed', (e as Error).message);
         }

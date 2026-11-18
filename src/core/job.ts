@@ -7,8 +7,11 @@
 export const JOB_TYPES = [
   'create_repository',
   'add_collaborator',
+  'remove_collaborator',
   'add_team_member',
+  'remove_team_member',
   'grant_team_repository',
+  'revoke_team_repository',
   'archive_repository',
   'grant_temporary_access',
   'remove_temporary_access',
@@ -53,6 +56,8 @@ export interface JobResult {
   readonly commitSha?: string;
   /** Links worth showing people, for example `repository` and `commit`. */
   readonly links?: Readonly<Record<string, string>>;
+  /** A note for the requester, for example "already not a member: nothing changed". */
+  readonly detail?: string;
   readonly finishedAt: string;
 }
 

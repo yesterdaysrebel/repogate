@@ -53,6 +53,10 @@ emergency:                     # optional
 
 Every rule also has `action`, `who` and `approver`. A field that doesn't apply to the action is an error.
 
+**Removals** (taking someone out of a team, removing a person's or team's access to a repository) are checked against the same `team_membership` and `repository_access` rules, without the role check: if you may give access to a repository, you may also remove it.
+
+People ask in chat with `/repogate team` (add or remove someone from a team, as member or maintainer) and `/repogate access` (give, change or remove a person's or team's access to a repository). Approving **admin**, **maintain** or **team maintainer** needs the approver to re-confirm with GitHub.
+
 Roles, lowest to highest: `read`, `triage`, `write`, `maintain`, `admin`.
 
 Repository and team patterns may use `*` (for example `svc-*`). `"*"` alone means all.
