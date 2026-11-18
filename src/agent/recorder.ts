@@ -6,7 +6,7 @@ import type { Logger } from '../logger.js';
 import type { Recorder } from './executor.js';
 import { toPermission } from './executor.js';
 import type { RepositoryAccess, TeamPermission } from './operations.js';
-import { newRepositoryFile, seedRepositoryFile, setCollaborator, setTeam } from './settings-files.js';
+import { newRepositoryFile, seedRepositoryFile, setArchived, setCollaborator, setTeam } from './settings-files.js';
 
 /** One file to write (`content`) or delete (`content: null`). */
 export interface FileChange {
@@ -55,6 +55,8 @@ export interface GitHubNow {
   /** Repository creation: whether the repository exists, and the owning team's permission on it. */
   readonly repositoryExists?: boolean;
   readonly owningTeamPermission?: TeamPermission;
+  /** Archive jobs: whether the repository is archived now. */
+  readonly archived?: boolean;
 }
 
 /** Dated by the job's creation, which is the same on every delivery, so a redelivered job finds its entry. */
@@ -166,6 +168,15 @@ export class GitHubRecorder implements Recorder {
           }
           break;
         }
+        case 'archive_repository': {
+          const path = `.github/repos/${String(p.repository)}.yml`;
+          const text = await read(path);
+          if (text !== undefined) {
+            const next = setArchived(text, Boolean(now.archived));
+            if (next !== text) changes.push({ path, content: next });
+          }
+          break;
+        }
         default:
           // Team membership and audit-only jobs have no settings file to undo.
           break;
@@ -219,6 +230,22 @@ export class GitHubRecorder implements Recorder {
               text = seedRepositoryFile(repo, await this.options.currentAccess(repo));
             }
             const next = job.type.includes('collaborator') ? setCollaborator(text, String(p.username), permission) : setTeam(text, String(p.team), permission);
+            return next === text ? [] : [{ path, content: next }];
+          },
+        };
+      }
+      case 'archive_repository': {
+        const repo = String(p.repository);
+        return {
+          target: `${this.options.owner}/${repo}`,
+          build: async (read) => {
+            const path = `.github/repos/${repo}.yml`;
+            let text = await read(path);
+            if (text === undefined) {
+              if (!this.options.currentAccess) throw new Error(`No safe-settings file for ${repo}, and current access cannot be read to start one`);
+              text = seedRepositoryFile(repo, await this.options.currentAccess(repo));
+            }
+            const next = setArchived(text, true);
             return next === text ? [] : [{ path, content: next }];
           },
         };

@@ -28,6 +28,10 @@ rules:
     repositories: ["*"]
     roles: [read, triage, write]
     approver: none
+  - action: archive_repository
+    who: { github_team: engineering }
+    repositories: ["payments-*", "old-*"]
+    approver: none
 `;
 
 const config: Config = {
@@ -186,5 +190,44 @@ describe('repository access (S2-02)', () => {
     const s = await setup();
     const r = await s.request('access', { repository: 'nope', grantee_kind: 'person', grantee: 'not a login', action: 'grant' });
     expect(r.response).toEqual({ ok: false, errors: { grantee: 'Enter a GitHub login.', role: 'Choose a role.', repository: 'nope does not exist.' } });
+  });
+});
+
+describe('archive a repository (S2-09)', () => {
+  it('archives after the name is typed to confirm, recording archived: true first', async () => {
+    const s = await setup();
+    const typo = await s.request('archive', { repository: 'payments-api', confirm: 'payments-ap', reason: 'replaced by billing' });
+    expect(typo.response).toEqual({ ok: false, errors: { confirm: 'Type payments-api exactly to confirm.' } });
+
+    const r = await s.request('archive', { repository: 'payments-api', confirm: 'payments-api', reason: 'replaced by billing' });
+    expect(r.reply).toMatchObject({ status: 'applied', title: 'Archive repository payments-api' });
+    expect(s.gh.repos.get('payments-api')?.archived).toBe(true);
+    const file = parse(s.settings.files.get('.github/repos/payments-api.yml')!) as { repository: { archived?: boolean }; collaborators: unknown[] };
+    expect(file.repository.archived).toBe(true);
+    expect(file.collaborators).toEqual([{ username: 'carol', permission: 'pull' }]); // seeded, existing access kept
+    expect(s.settings.log()[0]!.message.split('\n')[0]).toBe('archive_repository: acme/payments-api');
+  });
+
+  it('an already-archived repository gives a clear message and no commit', async () => {
+    const s = await setup();
+    s.gh.repos.get('payments-api')!.archived = true;
+    const head = s.settings.head;
+    const r = await s.request('archive', { repository: 'payments-api', confirm: 'payments-api', reason: 'tidy up' });
+    expect(r.reply).toMatchObject({ text: 'payments-api is already archived, so nothing was changed.' });
+    expect(s.settings.head).toBe(head);
+  });
+
+  it('refuses a repository the policy does not cover, with the reason', async () => {
+    const s = await setup();
+    s.gh.repos.set('website', { name: 'website', visibility: 'private' });
+    const r = await s.request('archive', { repository: 'website', confirm: 'website', reason: 'old' });
+    expect(r.reply).toMatchObject({ status: 'refused', text: 'No rule allows archive website: repository website is not covered' });
+    expect(s.gh.repos.get('website')?.archived).toBeFalsy();
+  });
+
+  it('requires a reason', async () => {
+    const s = await setup();
+    const r = await s.request('archive', { repository: 'payments-api', confirm: 'payments-api' });
+    expect(r.response).toEqual({ ok: false, errors: { reason: 'Say why it is being archived; approvers and the record see it.' } });
   });
 });
