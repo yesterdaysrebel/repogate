@@ -23,6 +23,21 @@ export function newRepositoryFile(input: { name: string; visibility: string; des
   return doc.toString();
 }
 
+/**
+ * A safe-settings file for a repository that has none yet, listing the
+ * access it has **now**. Without this, adding one person to a new file would
+ * make safe-settings remove everyone else's direct access (spike S3).
+ */
+export function seedRepositoryFile(name: string, access: { collaborators: ReadonlyArray<{ username: string; permission: Permission }>; teams: ReadonlyArray<{ name: string; permission: Permission }> }): string {
+  const doc = parseDocument('# Managed by safe-settings. Started by RepoGate from the access this repository had.\n');
+  doc.contents = doc.createNode({
+    repository: { name },
+    collaborators: access.collaborators.map((c) => ({ username: c.username, permission: c.permission })),
+    teams: access.teams.map((t) => ({ name: t.name, permission: t.permission })),
+  }) as unknown as typeof doc.contents;
+  return doc.toString();
+}
+
 function listOf(doc: Document, key: 'collaborators' | 'teams'): YAMLSeq {
   const existing = doc.get(key, true);
   if (isSeq(existing)) return existing;

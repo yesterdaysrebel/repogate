@@ -29,8 +29,14 @@ export function toPolicyRequest(job: Pick<Job, 'type' | 'params'>, requester: Su
     case 'add_collaborator':
     case 'grant_team_repository':
       return { action: 'repository_access', requester, ...opt('repository', str(p.repository)), ...opt('role', role(p.role)) };
+    case 'remove_collaborator':
+    case 'revoke_team_repository':
+      // Removals are checked by the same rules, without the role.
+      return { action: 'repository_access', requester, ...opt('repository', str(p.repository)), removal: true };
     case 'add_team_member':
       return { action: 'team_membership', requester, ...opt('team', str(p.team)) };
+    case 'remove_team_member':
+      return { action: 'team_membership', requester, ...opt('team', str(p.team)), removal: true };
     case 'grant_temporary_access':
       return {
         action: 'temporary_access',

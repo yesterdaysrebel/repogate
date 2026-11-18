@@ -13,10 +13,50 @@ export interface GitHubOperations {
   createRepository(input: CreateRepositoryInput): Promise<{ outcome: 'created' | 'already_exists'; url: string }>;
   /** For integration tests only; no job type maps to it. */
   deleteRepository(name: string): Promise<{ outcome: 'deleted' | 'not_found' }>;
-  addCollaborator(input: { repository: string; username: string; permission: string }): Promise<never>;
-  addTeamMember(input: { team: string; username: string }): Promise<never>;
+  /** Gives a person a role on a repository; someone outside the organization gets an invitation. */
+  addCollaborator(input: { repository: string; username: string; permission: TeamPermission }): Promise<{ outcome: 'granted' | 'invited' }>;
+  removeCollaborator(input: { repository: string; username: string }): Promise<{ outcome: 'removed' | 'not_found' }>;
+  /** A person's direct role on a repository, if any (not counting teams or the organization's base role). */
+  collaboratorPermission(input: { repository: string; username: string }): Promise<TeamPermission | undefined>;
+  addTeamMember(input: { team: string; username: string; role: 'member' | 'maintainer' }): Promise<{ outcome: 'active' | 'pending' }>;
+  removeTeamMember(input: { team: string; username: string }): Promise<{ outcome: 'removed' | 'not_member' }>;
+  teamMembership(input: { team: string; username: string }): Promise<{ role: 'member' | 'maintainer'; state: 'active' | 'pending' } | undefined>;
   grantTeamRepository(input: { team: string; repository: string; permission: TeamPermission }): Promise<{ outcome: 'granted' }>;
+  revokeTeamRepository(input: { team: string; repository: string }): Promise<{ outcome: 'removed' | 'not_found' }>;
+  teamPermission(input: { team: string; repository: string }): Promise<TeamPermission | undefined>;
+  /** Current direct collaborators and teams, to seed a new safe-settings file (record 0006). */
+  repositoryAccess(repository: string): Promise<RepositoryAccess>;
   archiveRepository(input: { repository: string }): Promise<never>;
+}
+
+export interface RepositoryAccess {
+  readonly collaborators: ReadonlyArray<{ username: string; permission: TeamPermission }>;
+  readonly teams: ReadonlyArray<{ name: string; permission: TeamPermission }>;
+}
+
+/** GitHub reports role names; safe-settings and the API take permission names. */
+export function permissionFromRoleName(role: string | undefined, fallback?: { admin?: boolean; maintain?: boolean; push?: boolean; triage?: boolean; pull?: boolean }): TeamPermission | undefined {
+  switch (role) {
+    case 'admin':
+      return 'admin';
+    case 'maintain':
+      return 'maintain';
+    case 'write':
+    case 'push':
+      return 'push';
+    case 'triage':
+      return 'triage';
+    case 'read':
+    case 'pull':
+      return 'pull';
+  }
+  if (!fallback) return undefined;
+  if (fallback.admin) return 'admin';
+  if (fallback.maintain) return 'maintain';
+  if (fallback.push) return 'push';
+  if (fallback.triage) return 'triage';
+  if (fallback.pull) return 'pull';
+  return undefined;
 }
 
 export interface CreateRepositoryInput {
@@ -139,11 +179,86 @@ export class OctokitOperations implements GitHubOperations {
     }
   }
 
-  async addCollaborator(): Promise<never> {
-    throw new NotImplementedError('Adding a collaborator');
+  private get org() {
+    return this.options.org;
   }
-  async addTeamMember(): Promise<never> {
-    throw new NotImplementedError('Adding a team member');
+
+  async addCollaborator(input: { repository: string; username: string; permission: TeamPermission }) {
+    this.options.protectedTargets.assertAllowed(input.repository);
+    try {
+      const res = await this.options.client.request('PUT /repos/{owner}/{repo}/collaborators/{username}', { owner: this.org, repo: input.repository, username: input.username, permission: input.permission });
+      // 201: an invitation was created (outside collaborator); 204: access given or updated (spike S3: same either way).
+      return { outcome: res.status === 201 ? ('invited' as const) : ('granted' as const) };
+    } catch (e) {
+      if (isStatus(e, 404)) throw new OperationError(`Repository ${input.repository} or user ${input.username} was not found`);
+      if (isStatus(e, 422)) throw new OperationError(`GitHub refused to give ${input.username} access: ${(e as RequestError).message}`);
+      throw e;
+    }
+  }
+
+  async removeCollaborator(input: { repository: string; username: string }) {
+    this.options.protectedTargets.assertAllowed(input.repository);
+    if ((await this.collaboratorPermission(input)) === undefined) return { outcome: 'not_found' as const };
+    await this.options.client.request('DELETE /repos/{owner}/{repo}/collaborators/{username}', { owner: this.org, repo: input.repository, username: input.username });
+    return { outcome: 'removed' as const };
+  }
+
+  async collaboratorPermission(input: { repository: string; username: string }): Promise<TeamPermission | undefined> {
+    // Direct collaborators only: the organization's base role and team roles are not ours to change here.
+    const list = await this.options.client.paginate('GET /repos/{owner}/{repo}/collaborators', { owner: this.org, repo: input.repository, affiliation: 'direct', per_page: 100 });
+    const hit = list.find((c) => c.login.toLowerCase() === input.username.toLowerCase());
+    return hit ? permissionFromRoleName(hit.role_name, hit.permissions) : undefined;
+  }
+
+  async addTeamMember(input: { team: string; username: string; role: 'member' | 'maintainer' }) {
+    try {
+      const { data } = await this.options.client.request('PUT /orgs/{org}/teams/{team_slug}/memberships/{username}', { org: this.org, team_slug: input.team, username: input.username, role: input.role });
+      return { outcome: data.state === 'pending' ? ('pending' as const) : ('active' as const) };
+    } catch (e) {
+      if (isStatus(e, 404)) throw new OperationError(`Team ${input.team} or user ${input.username} was not found`);
+      if (isStatus(e, 422)) throw new OperationError(`GitHub refused to add ${input.username} to ${input.team}: ${(e as RequestError).message}`);
+      throw e;
+    }
+  }
+
+  async removeTeamMember(input: { team: string; username: string }) {
+    if (!(await this.teamMembership(input))) return { outcome: 'not_member' as const };
+    await this.options.client.request('DELETE /orgs/{org}/teams/{team_slug}/memberships/{username}', { org: this.org, team_slug: input.team, username: input.username });
+    return { outcome: 'removed' as const };
+  }
+
+  async teamMembership(input: { team: string; username: string }) {
+    try {
+      const { data } = await this.options.client.request('GET /orgs/{org}/teams/{team_slug}/memberships/{username}', { org: this.org, team_slug: input.team, username: input.username });
+      return { role: data.role === 'maintainer' ? ('maintainer' as const) : ('member' as const), state: data.state === 'pending' ? ('pending' as const) : ('active' as const) };
+    } catch (e) {
+      if (isStatus(e, 404)) return undefined;
+      throw e;
+    }
+  }
+
+  async revokeTeamRepository(input: { team: string; repository: string }) {
+    this.options.protectedTargets.assertAllowed(input.repository);
+    if ((await this.teamPermission(input)) === undefined) return { outcome: 'not_found' as const };
+    await this.options.client.request('DELETE /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}', { org: this.org, team_slug: input.team, owner: this.org, repo: input.repository });
+    return { outcome: 'removed' as const };
+  }
+
+  async teamPermission(input: { team: string; repository: string }): Promise<TeamPermission | undefined> {
+    const teams = await this.options.client.paginate('GET /repos/{owner}/{repo}/teams', { owner: this.org, repo: input.repository, per_page: 100 });
+    const hit = teams.find((t) => t.slug === input.team);
+    return hit ? permissionFromRoleName(hit.permission) : undefined;
+  }
+
+  async repositoryAccess(repository: string): Promise<RepositoryAccess> {
+    const [collabs, teams] = await Promise.all([
+      this.options.client.paginate('GET /repos/{owner}/{repo}/collaborators', { owner: this.org, repo: repository, affiliation: 'direct', per_page: 100 }),
+      this.options.client.paginate('GET /repos/{owner}/{repo}/teams', { owner: this.org, repo: repository, per_page: 100 }),
+    ]);
+    return {
+      collaborators: collabs.map((c) => ({ username: c.login, permission: permissionFromRoleName(c.role_name, c.permissions) ?? 'pull' })),
+      teams: teams.map((t) => ({ name: t.slug, permission: permissionFromRoleName(t.permission) ?? 'pull' })),
+    };
   }
   /** Idempotent: GitHub answers 204 whether or not the team already had this permission (spike S3 case 5). */
   async grantTeamRepository(input: { team: string; repository: string; permission: TeamPermission }) {

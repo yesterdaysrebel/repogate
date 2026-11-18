@@ -4,7 +4,9 @@ import type { Job } from '../core/job.js';
 import type { GitHubClient } from '../github/client.js';
 import type { Logger } from '../logger.js';
 import type { Recorder } from './executor.js';
-import { newRepositoryFile } from './settings-files.js';
+import { toPermission } from './executor.js';
+import type { RepositoryAccess } from './operations.js';
+import { newRepositoryFile, seedRepositoryFile, setCollaborator, setTeam } from './settings-files.js';
 
 /** One file to write (`content`) or delete (`content: null`). */
 export interface FileChange {
@@ -84,6 +86,8 @@ export class GitHubRecorder implements Recorder {
       now?: () => Date;
       /** Attempts when someone else committed first. */
       maxAttempts?: number;
+      /** A repository's current direct collaborators and teams, to seed a missing safe-settings file. */
+      currentAccess?: (repository: string) => Promise<RepositoryAccess>;
     },
   ) {}
 
@@ -132,9 +136,35 @@ export class GitHubRecorder implements Recorder {
             ];
           },
         };
+      case 'add_collaborator':
+      case 'remove_collaborator':
+      case 'grant_team_repository':
+      case 'revoke_team_repository': {
+        const repo = String(p.repository);
+        const adding = job.type === 'add_collaborator' || job.type === 'grant_team_repository';
+        const permission = adding ? toPermission(p.role) : undefined;
+        const who = job.type.includes('collaborator') ? String(p.username) : `team ${String(p.team)}`;
+        return {
+          target: `${this.options.owner}/${repo} (${adding ? `${who}: ${permission}` : `remove ${who}`})`,
+          build: async (read) => {
+            const path = `.github/repos/${repo}.yml`;
+            let text = await read(path);
+            if (text === undefined) {
+              if (!this.options.currentAccess) throw new Error(`No safe-settings file for ${repo}, and current access cannot be read to start one`);
+              text = seedRepositoryFile(repo, await this.options.currentAccess(repo));
+            }
+            const next = job.type.includes('collaborator') ? setCollaborator(text, String(p.username), permission) : setTeam(text, String(p.team), permission);
+            return next === text ? [] : [{ path, content: next }];
+          },
+        };
+      }
+      case 'add_team_member':
+      case 'remove_team_member':
+        // safe-settings does not manage team membership; the audit entry and
+        // the commit are the record (record 0006).
+        return { target: `${this.options.owner}/${String(p.team)} (${job.type === 'add_team_member' ? `add ${String(p.username)} as ${p.role === 'maintainer' ? 'maintainer' : 'member'}` : `remove ${String(p.username)}`})`, build: async () => [] };
       default:
-        // Later actions add their file changes here; until then only the
-        // audit entry is recorded and the executor refuses to apply them.
+        // Audit only (record_decision, and actions not built yet).
         return { target, build: async () => [] };
     }
   }
@@ -178,7 +208,12 @@ export class GitHubRecorder implements Recorder {
     const { client, owner, repo } = this.options;
     try {
       const res = await client.request('GET /repos/{owner}/{repo}/contents/{path}', { owner, repo, path, ref, headers: { accept: 'application/vnd.github.raw+json' } });
-      return typeof res.data === 'string' ? res.data : String(res.data);
+      // Octokit returns the raw media type as bytes, not text.
+      const data: unknown = res.data;
+      if (typeof data === 'string') return data;
+      if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+      if (data instanceof Uint8Array) return new TextDecoder().decode(data);
+      throw new Error(`Unexpected response reading ${path}`);
     } catch (e) {
       if (isStatus(e, 404)) return undefined;
       throw e;

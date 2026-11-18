@@ -1,7 +1,16 @@
 import type { Job } from '../core/job.js';
 import type { Logger } from '../logger.js';
 import type { JobExecutor } from './agent.js';
-import { OperationError, type GitHubOperations, type ProtectedTargets } from './operations.js';
+import { OperationError, type GitHubOperations, type ProtectedTargets, type TeamPermission } from './operations.js';
+
+/** Policy and form role names → GitHub permission names. */
+const PERMISSION: Readonly<Record<string, TeamPermission>> = { read: 'pull', triage: 'triage', write: 'push', maintain: 'maintain', admin: 'admin' };
+
+export function toPermission(role: unknown): TeamPermission {
+  const p = PERMISSION[String(role)];
+  if (!p) throw new OperationError(`Unknown role ${String(role)}; use read, triage, write, maintain or admin`);
+  return p;
+}
 
 /**
  * Records each change as a commit in the settings repository (S1-08). The
@@ -34,9 +43,16 @@ export class GitHubExecutor implements JobExecutor {
     },
   ) {}
 
-  async execute(job: Job): Promise<{ commitSha?: string; links?: Record<string, string> }> {
+  async execute(job: Job): Promise<{ commitSha?: string; links?: Record<string, string>; detail?: string }> {
     this.refuseForbidden(job);
     const log = this.options.logger.child({ jobId: job.id, type: job.type });
+
+    // A removal that would change nothing is answered before anything is recorded.
+    const nothingToDo = await this.nothingToDo(job);
+    if (nothingToDo) {
+      log.info({ detail: nothingToDo }, 'nothing to change');
+      return { detail: nothingToDo };
+    }
 
     let commitSha: string;
     try {
@@ -47,12 +63,12 @@ export class GitHubExecutor implements JobExecutor {
     }
 
     try {
-      const { outcome, url } = await this.apply(job);
+      const { outcome, url, detail } = await this.apply(job);
       log.info({ commitSha, outcome }, 'change applied');
       const links: Record<string, string> = {};
       if (url) links.repository = url;
       if (this.options.commitUrl) links.commit = this.options.commitUrl(commitSha);
-      return { commitSha, ...(Object.keys(links).length && { links }) };
+      return { commitSha, ...(Object.keys(links).length && { links }), ...(detail && { detail }) };
     } catch (e) {
       // Record 0002: retry for up to 10 minutes, then revert the commit. The
       // retry loop and revert arrive with the recorder (S1-08); for now the
@@ -77,7 +93,23 @@ export class GitHubExecutor implements JobExecutor {
     }
   }
 
-  private async apply(job: Job): Promise<{ outcome: string; url?: string }> {
+  /** For removals: a note if there is nothing to remove, so the job ends without a commit. */
+  private async nothingToDo(job: Job): Promise<string | undefined> {
+    const { operations } = this.options;
+    const p = job.params;
+    switch (job.type) {
+      case 'remove_team_member':
+        return (await operations.teamMembership({ team: String(p.team), username: String(p.username) })) ? undefined : `${String(p.username)} is not in team ${String(p.team)}, so nothing was changed.`;
+      case 'remove_collaborator':
+        return (await operations.collaboratorPermission({ repository: String(p.repository), username: String(p.username) })) ? undefined : `${String(p.username)} has no direct access to ${String(p.repository)}, so nothing was changed.`;
+      case 'revoke_team_repository':
+        return (await operations.teamPermission({ team: String(p.team), repository: String(p.repository) })) ? undefined : `Team ${String(p.team)} has no access to ${String(p.repository)}, so nothing was changed.`;
+      default:
+        return undefined;
+    }
+  }
+
+  private async apply(job: Job): Promise<{ outcome: string; url?: string; detail?: string }> {
     const { operations } = this.options;
     const p = job.params;
     switch (job.type) {
@@ -98,12 +130,23 @@ export class GitHubExecutor implements JobExecutor {
         }
         return { outcome: r.outcome, url: r.url };
       }
-      case 'add_collaborator':
-        return { outcome: await operations.addCollaborator({ repository: String(p.repository), username: String(p.username), permission: String(p.role) }) };
-      case 'add_team_member':
-        return { outcome: await operations.addTeamMember({ team: String(p.team), username: String(p.username) }) };
+      case 'add_collaborator': {
+        const r = await operations.addCollaborator({ repository: String(p.repository), username: String(p.username), permission: toPermission(p.role) });
+        return { outcome: r.outcome, ...(r.outcome === 'invited' && { detail: `${String(p.username)} is not in the organization, so GitHub sent them an invitation; access starts when they accept.` }) };
+      }
+      case 'remove_collaborator':
+        return { outcome: (await operations.removeCollaborator({ repository: String(p.repository), username: String(p.username) })).outcome };
+      case 'add_team_member': {
+        const role = p.role === 'maintainer' ? 'maintainer' : 'member';
+        const r = await operations.addTeamMember({ team: String(p.team), username: String(p.username), role });
+        return { outcome: r.outcome, ...(r.outcome === 'pending' && { detail: `${String(p.username)} is not in the organization yet, so GitHub sent them an invitation; they join the team when they accept.` }) };
+      }
+      case 'remove_team_member':
+        return { outcome: (await operations.removeTeamMember({ team: String(p.team), username: String(p.username) })).outcome };
       case 'grant_team_repository':
-        return { outcome: (await operations.grantTeamRepository({ team: String(p.team), repository: String(p.repository), permission: String(p.role) as 'push' })).outcome };
+        return { outcome: (await operations.grantTeamRepository({ team: String(p.team), repository: String(p.repository), permission: toPermission(p.role) })).outcome };
+      case 'revoke_team_repository':
+        return { outcome: (await operations.revokeTeamRepository({ team: String(p.team), repository: String(p.repository) })).outcome };
       case 'archive_repository':
         return { outcome: await operations.archiveRepository({ repository: String(p.repository) }) };
       case 'record_decision':

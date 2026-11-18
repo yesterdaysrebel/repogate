@@ -43,8 +43,8 @@ describe.skipIf(!configured)('GitHub integration', () => {
     const executor = new GitHubExecutor({ operations, recorder: { record: async () => ({ commitSha: 'integration-test' }) }, protectedTargets, logger });
     const job = newJob({ id: name, idempotencyKey: name, type: 'create_repository', params: { name, visibility: 'private' }, requester: 'integration-test' });
 
-    expect(await executor.execute(job)).toEqual({ commitSha: 'integration-test' });
-    expect(await executor.execute(job)).toEqual({ commitSha: 'integration-test' });
+    expect(await executor.execute(job)).toMatchObject({ commitSha: 'integration-test', links: { repository: `https://github.com/${org}/${name}` } });
+    expect(await executor.execute(job)).toMatchObject({ commitSha: 'integration-test', links: { repository: `https://github.com/${org}/${name}` } });
 
     const { data } = await client.request('GET /repos/{owner}/{repo}', { owner: org, repo: name });
     expect(data.visibility).toBe('private');

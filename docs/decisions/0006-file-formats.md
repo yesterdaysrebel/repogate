@@ -43,6 +43,12 @@ collaborators:
 
 On expiry the entry goes back to the permission recorded in the ledger as `previous_role`, or is removed if there was none (spike S3 case 4b).
 
+**A repository with no safe-settings file yet** (amended in S2-02): before RepoGate's first access change to it, the file is created from the **access the repository has now** on GitHub (direct collaborators and teams), and the change is applied on top. Creating a file that listed only the new entry would make safe-settings remove everyone else's direct access (spike S3).
+
+### Team membership (amended in S2-01)
+
+safe-settings does not manage organization team membership, so there is no settings file for it. The **audit entry and its commit are the record**: the commit subject names the team and the change (`add_team_member: acme/core (add bob as member)`), and the audit entry holds requester, approver and job. A removal that would change nothing (the person is not in the team) is answered without a commit.
+
 ### Ledger entry (version 1)
 
 Updated from PLAN.md section 10: adds `version`, `kind`, `previous_role` (needed to restore access) and `job`.
