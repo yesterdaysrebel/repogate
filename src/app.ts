@@ -85,6 +85,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       .then((n) => n && agentLog.info({ removed: n }, 'old job results pruned'))
       .catch((e: unknown) => agentLog.error({ err: e }, 'could not prune job results'));
   let pruneTimer: NodeJS.Timeout | undefined;
+  let expiryTimer: NodeJS.Timeout | undefined;
 
   // --- Control plane: talks to people --------------------------------------
   const controlPlane = new ControlPlane({ queue, logger: cpLog });
@@ -96,7 +97,9 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
   const flow = new RequestFlow({
     chat,
     identities,
-    policy: new StoreRequestPolicy({ store, directory }),
+    policy: new StoreRequestPolicy({ store, directory, identities, ...(config.approvals.channel && { approvalChannel: config.approvals.channel }) }),
+    approvalTimeoutMs: config.approvals.timeoutMs,
+    ...(linker && { verifier: linker }),
     jobs: controlPlane,
     logger: cpLog,
     ...(linker && { linker }),
@@ -124,6 +127,9 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       void pruneResults();
       pruneTimer = setInterval(() => void pruneResults(), 86_400_000);
       pruneTimer.unref();
+      // Undecided requests expire (default 24 hours); checked every minute.
+      expiryTimer = setInterval(() => void flow.expireOverdue().catch((e: unknown) => cpLog.error({ err: e }, 'could not expire requests')), 60_000);
+      expiryTimer.unref();
       agent.start();
       await chat.start();
       logger.info({ org, policy: policySource.location, policyCommit: store.current?.commitSha, settings: `${org}/${settingsRepository}@${settingsBranch}`, linking: Boolean(linker) }, 'RepoGate started');
@@ -136,6 +142,7 @@ export async function buildApp(config: Config, logger: Logger, deps: AppDependen
       await agent.stop();
       store.stop();
       if (pruneTimer) clearInterval(pruneTimer);
+      if (expiryTimer) clearInterval(expiryTimer);
       health?.close();
       db.close();
     },

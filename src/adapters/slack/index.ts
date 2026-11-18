@@ -146,6 +146,7 @@ export class SlackAdapter implements ChatAdapter {
         requestId: action.value ?? '',
         decision: action.action_id === APPROVE_ACTION ? 'approve' : 'deny',
         message: { destination: { kind: 'channel', id: body.channel.id }, id: `${body.channel.id}|${body.message.ts}` },
+        trigger: { token: body.trigger_id },
       };
       await this.decisionHandler?.(event).catch((e: unknown) => log.error({ err: e }, 'decision handler failed'));
     });

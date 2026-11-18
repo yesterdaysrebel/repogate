@@ -35,7 +35,7 @@ function setup(verdict: RequestVerdict, opts: { approvers?: string[]; result?: P
   return { chat, identities, flow, submitted };
 }
 
-const approvalNeeded: RequestVerdict = { allowed: true, approval: 'required', approverGroup: 'platform', approverDestination: APPROVERS };
+const approvalNeeded: RequestVerdict = { allowed: true, approval: 'required', approverGroup: 'platform', approverDestinations: [APPROVERS] };
 
 async function askForRepo(s: ReturnType<typeof setup>, values: Record<string, string> = { name: 'payments-api', visibility: 'private', team: 'payments', reason: 'new service' }) {
   await s.chat.runCommand('U-ALICE', 'repo');
@@ -96,10 +96,15 @@ describe('request flow through the fake chat adapter', () => {
   it('denies: no job, requester told, buttons removed', async () => {
     await askForRepo(s);
     await s.chat.click('U-BOB', 'req-1', 'deny');
+    // Deny asks for an optional note first.
+    expect(s.chat.openForms.at(-1)?.form).toMatchObject({ id: 'deny_note', metadata: 'req-1' });
+    await s.chat.submitForm('U-BOB', { note: 'Use the existing billing repository' }, 'deny_note');
     await s.flow.idle();
-    expect(s.submitted).toHaveLength(0);
+    expect(s.submitted.filter((j) => j.type !== 'record_decision')).toHaveLength(0);
     expect(s.chat.messagesTo(APPROVERS)[0]?.content.status).toBe('denied');
-    expect(s.chat.messagesTo(ALICE).at(-1)?.content).toMatchObject({ status: 'denied', text: 'Denied by bob' });
+    expect(s.chat.messagesTo(ALICE).at(-1)?.content).toMatchObject({ status: 'denied', text: 'Denied by bob: Use the existing billing repository' });
+    // The denial is recorded in git through an audit-only job.
+    expect(s.submitted.find((j) => j.type === 'record_decision')?.params).toMatchObject({ decision: 'denied', decided_by: 'bob', note: 'Use the existing billing repository', request_id: 'req-1' });
   });
 
   it('ignores a second click once decided', async () => {

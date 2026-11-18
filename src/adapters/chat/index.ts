@@ -154,6 +154,8 @@ export interface DecisionEvent {
   readonly requestId: string;
   readonly decision: Decision;
   readonly message: MessageRef;
+  /** Lets the core open a form in reply to the click (for example a note when denying). */
+  readonly trigger?: FormTrigger;
 }
 
 // ---------------------------------------------------------------------------

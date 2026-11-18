@@ -5,6 +5,8 @@ import { ROLES, VISIBILITIES, type Role, type Visibility } from './schema.js';
 /** Looks up GitHub team membership. The GitHub implementation comes with the executor (S1-07). */
 export interface Directory {
   teamsOf(login: string): Promise<string[]>;
+  /** GitHub logins of a team's members, to find approvers. */
+  membersOf(team: string): Promise<string[]>;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -39,6 +41,7 @@ export function toPolicyRequest(job: Pick<Job, 'type' | 'params'>, requester: Su
         ...(p.emergency === true && { emergency: true }),
       };
     case 'remove_temporary_access':
+    case 'record_decision':
       return undefined;
   }
 }

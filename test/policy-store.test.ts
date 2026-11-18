@@ -61,7 +61,7 @@ describe('PolicyStore', () => {
     await store.start();
     store.stop();
     expect(store.current).toBeUndefined();
-    const check = new StorePolicyCheck({ store, directory: { teamsOf: async () => [] } });
+    const check = new StorePolicyCheck({ store, directory: { teamsOf: async () => [], membersOf: async () => [] } });
     expect(await check.check(job())).toEqual({ allowed: false, reason: 'No valid policy loaded' });
   });
 
@@ -105,7 +105,7 @@ describe('StorePolicyCheck (the agent re-checks every job)', () => {
     const store = new PolicyStore({ source: new FakeSource(fixture('example'), 'abcdef123'), logger: captureLogger().logger });
     await store.start();
     store.stop();
-    return new StorePolicyCheck({ store, directory: { teamsOf: async (l) => teams[l] ?? [] } }).check(j);
+    return new StorePolicyCheck({ store, directory: { teamsOf: async (l) => teams[l] ?? [], membersOf: async () => [] } }).check(j);
   }
 
   it('allows a job the policy allows, approved by a member of the approver group', async () => {

@@ -33,6 +33,12 @@ const ConfigSchema = z.object({
     appToken: z.string().regex(/^xapp-/, 'must be an app-level token (xapp-…)'),
   }),
   health: z.object({ port: z.coerce.number().int().min(0).max(65535) }),
+  approvals: z.object({
+    /** Undecided requests expire after this long: `24h`, `30m`. */
+    timeoutMs: z.string().regex(/^[1-9][0-9]*(m|h)$/, 'must be a duration like 30m or 24h').transform((v) => Number(v.slice(0, -1)) * (v.endsWith('h') ? 3_600_000 : 60_000)),
+    /** Optional channel that also receives approval requests. */
+    channel: z.string().min(1).optional(),
+  }),
   /** SQLite file on a persistent volume (record 0005); `:memory:` keeps nothing. */
   store: z.object({ path: z.string().min(1) }),
   policy: z.object({
@@ -63,6 +69,8 @@ const SETTINGS: ReadonlyArray<{ path: string; env: string; default?: string; opt
   { path: 'slack.appToken', env: 'REPOGATE_SLACK_APP_TOKEN' },
   { path: 'health.port', env: 'REPOGATE_HEALTH_PORT', default: '8080' },
   { path: 'store.path', env: 'REPOGATE_STORE_PATH', default: '/data/repogate.db' },
+  { path: 'approvals.timeoutMs', env: 'REPOGATE_APPROVAL_TIMEOUT', default: '24h' },
+  { path: 'approvals.channel', env: 'REPOGATE_APPROVAL_CHANNEL', optional: true },
   { path: 'policy.path', env: 'REPOGATE_POLICY_PATH', default: 'policy.yaml' },
   { path: 'policy.allowUnprotected', env: 'REPOGATE_ALLOW_UNPROTECTED_POLICY', default: 'false' },
 ];

@@ -10,6 +10,7 @@ import type { GitHubClient } from './client.js';
  */
 export class GitHubDirectory implements Directory {
   private readonly cache = new Map<string, { teams: string[]; until: number }>();
+  private readonly members = new Map<string, { logins: string[]; until: number }>();
 
   constructor(private readonly options: { client: GitHubClient; org: string; logger: Logger; ttlMs?: number; now?: () => number }) {}
 
@@ -41,6 +42,16 @@ export class GitHubDirectory implements Directory {
     this.cache.set(key, { teams, until: now + (this.options.ttlMs ?? 60_000) });
     this.options.logger.debug({ login, teams }, 'team membership looked up');
     return teams;
+  }
+
+  async membersOf(team: string): Promise<string[]> {
+    const now = this.options.now?.() ?? Date.now();
+    const hit = this.members.get(team);
+    if (hit && hit.until > now) return hit.logins;
+    const list = await this.options.client.paginate('GET /orgs/{org}/teams/{team_slug}/members', { org: this.options.org, team_slug: team, per_page: 100 });
+    const logins = list.map((m) => m.login);
+    this.members.set(team, { logins, until: now + (this.options.ttlMs ?? 60_000) });
+    return logins;
   }
 }
 

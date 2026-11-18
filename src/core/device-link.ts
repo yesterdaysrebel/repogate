@@ -52,10 +52,45 @@ export class DeviceFlowLinker {
       summary: `Your GitHub link code is ${code.user_code}`,
     });
     const work = this.poll(code, context)
+      .then(async (login) => {
+        if (!login) return;
+        await this.options.identities.link(context.workspaceId, context.user.id, login);
+        this.options.logger.info({ chatUser: context.user.id, githubLogin: login }, 'chat user linked to GitHub');
+        await this.options.chat.postMessage(dm, { title: `Linked to GitHub as ${login}`, text: 'You can now use /repogate.', status: 'applied' });
+      })
       .catch((e: unknown) => this.options.logger.error({ err: e }, 'device flow failed'))
       .finally(() => this.inProgress.delete(key));
     this.background.add(work);
     void work.finally(() => this.background.delete(work));
+  }
+
+  /**
+   * Re-confirms a person's GitHub identity without changing their link: shows
+   * a code, waits for them to enter it on GitHub, and resolves with the login
+   * they proved (undefined if they declined, it expired or failed). Used for
+   * high-risk approvals (threat model T4).
+   */
+  async verify(context: ChatContext, purpose: string): Promise<string | undefined> {
+    const dm = { kind: 'user', id: context.user.id } as const;
+    let code: DeviceCode;
+    try {
+      code = await this.requestCode();
+    } catch (e) {
+      this.options.logger.error({ err: e }, 'could not start device flow for confirmation');
+      return undefined;
+    }
+    await this.options.chat.postMessage(dm, {
+      title: `Confirm with GitHub to ${purpose}`,
+      text: `Open ${code.verification_uri} and enter the code ${code.user_code}. It expires in ${Math.round(code.expires_in / 60)} minutes.`,
+      fields: [{ label: 'Code', value: code.user_code }],
+      status: 'info',
+      summary: `Your GitHub confirmation code is ${code.user_code}`,
+    });
+    const outcome = await this.poll(code, context).catch((e: unknown) => {
+      this.options.logger.error({ err: e }, 'device flow confirmation failed');
+      return undefined;
+    });
+    return outcome;
   }
 
   /** Resolves when all linking in progress has finished. For tests and shutdown. */
@@ -85,7 +120,8 @@ export class DeviceFlowLinker {
     return data as unknown as DeviceCode;
   }
 
-  private async poll(code: DeviceCode, context: ChatContext): Promise<void> {
+  /** Polls until the person finishes on GitHub. Resolves with their login, or undefined (they were told why). */
+  private async poll(code: DeviceCode, context: ChatContext): Promise<string | undefined> {
     const base = this.options.githubUrl ?? 'https://github.com';
     const sleep = this.options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const dm = { kind: 'user', id: context.user.id } as const;
@@ -99,13 +135,7 @@ export class DeviceFlowLinker {
         device_code: code.device_code,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
       });
-      if (typeof data.access_token === 'string') {
-        const login = await this.loginFor(data.access_token);
-        await this.options.identities.link(context.workspaceId, context.user.id, login);
-        this.options.logger.info({ chatUser: context.user.id, githubLogin: login }, 'chat user linked to GitHub');
-        await this.options.chat.postMessage(dm, { title: `Linked to GitHub as ${login}`, text: 'You can now use /repogate.', status: 'applied' });
-        return;
-      }
+      if (typeof data.access_token === 'string') return this.loginFor(data.access_token);
       switch (data.error) {
         case 'authorization_pending':
           continue;
@@ -113,14 +143,15 @@ export class DeviceFlowLinker {
           interval += 5000;
           continue;
         case 'access_denied':
-          await this.options.chat.postMessage(dm, { title: 'Linking cancelled', text: 'You declined on GitHub. Run /repogate link to try again.', status: 'info' });
-          return;
+          await this.options.chat.postMessage(dm, { title: 'Cancelled', text: 'You declined on GitHub. Run the command again to retry.', status: 'info' });
+          return undefined;
         default:
-          await this.options.chat.postMessage(dm, { title: 'Linking failed', text: `GitHub said: ${String(data.error_description ?? data.error)}. Run /repogate link to try again.`, status: 'failed' });
-          return;
+          await this.options.chat.postMessage(dm, { title: 'GitHub confirmation failed', text: `GitHub said: ${String(data.error_description ?? data.error)}. Run the command again to retry.`, status: 'failed' });
+          return undefined;
       }
     }
-    await this.options.chat.postMessage(dm, { title: 'Link code expired', text: 'Run /repogate link to get a new code.', status: 'expired' });
+    await this.options.chat.postMessage(dm, { title: 'Code expired', text: 'Run the command again to get a new code.', status: 'expired' });
+    return undefined;
   }
 
   private async loginFor(token: string): Promise<string> {

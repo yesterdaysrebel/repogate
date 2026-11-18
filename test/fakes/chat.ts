@@ -142,7 +142,7 @@ export class FakeChatAdapter implements ChatAdapter {
     const message = [...this.messages.values()].find((m) => m.request?.requestId === requestId);
     if (!message) throw new Error(`No message with buttons for request ${requestId}`);
     const channelId = message.ref.destination.kind === 'channel' ? message.ref.destination.id : undefined;
-    await this.decisionHandler({ context: this.context(userId, channelId), requestId, decision, message: message.ref });
+    await this.decisionHandler({ context: this.context(userId, channelId), requestId, decision, message: message.ref, trigger: { token: `trigger-${this.nextId++}` } });
   }
 
   /** Messages sent to a destination, oldest first. */
