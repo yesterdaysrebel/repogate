@@ -52,6 +52,7 @@ function auditPath(job: Job): string {
 
 function auditEntry(job: Job, now: Date): string {
   return stringify({
+    version: 1, // record 0006
     job: job.id,
     idempotency_key: job.idempotencyKey,
     action: job.type,

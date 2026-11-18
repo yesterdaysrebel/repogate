@@ -173,7 +173,7 @@ If the decision rule chose Enterprise first, replace Sprints 6 to 8 with E11 and
 | --- | --- | --- | --- | --- | --- |
 | S6-01 | `ee/` folder and its licence; CI check that Apache 2.0 code does not import from `ee/` | E9 | must | 0.5 | Check fails on a test import |
 | S6-02 | Agent protocol over the network (section 10): outbound connection, agent token, heartbeat, job acknowledgement | E9 | must | 2 | Agent in one network runs jobs from a control plane in another |
-| S6-03 | Hosted control plane on a managed container service, staging and production | E9 | must | 1.5 | Both environments deploy from CI |
+| S6-03 | Hosted control plane, staging and production, on the platform chosen in the Cloud hosting design record (open-source stack, managed PostgreSQL in production) | E9 | must | 1.5 | Both environments deploy from CI; restore from backup tested; Slack tokens encrypted at rest |
 | S6-04 | PostgreSQL with each customer's rows separated and every query scoped to one customer | E9 | must | 1.5 | Test proves one customer cannot read another's requests |
 | S6-05 | Public Slack app over HTTPS with install by OAuth | E9 | must | 1.5 | A second Slack workspace installs it by clicking a link |
 | S6-06 | Forged-job test: a job outside policy inserted straight into the queue is refused by the agent | E9 | must | 0.5 | Test in CI |
@@ -386,9 +386,12 @@ Integration tests run against the two test organizations on a schedule, not on e
 6. What would your security team say about a self-hosted bot with administrator rights?
 7. And about a hosted service, if GitHub credentials never left your network?
 8. What would you pay for, and how much a year? Which part matters most?
-9. Who else should I talk to?
+9. Would you rather pay a fixed monthly price, or per request with a monthly cap?
+10. If you ran the free version yourself, would you pay for support (response times, early security notices)? About how much a year?
+11. Would you need it to run in your own cloud account or region? Would an auditor ask for access-review reports from it?
+12. Who else should I talk to?
 
-**Recording.** One file per interview in `docs/discovery/` with the answers, a quote for each pain point, the price named, and the answers to questions 6 and 7 as yes, no or depends.
+**Recording.** One file per interview in `docs/discovery/` with the answers, a quote for each pain point, the price named, and the answers to questions 6 and 7 as yes, no or depends, and the answers to questions 9 to 11 (pricing shape, support, own cloud) for roadmap open question 7.
 
 **Decision rule.** Applied on 15 Jan as written in section 2 of the roadmap.
 
@@ -415,6 +418,7 @@ Terms to confirm on the call:
 - Registration form live.
 - Posts written in advance; each says what it does, what it does not do yet, and asks for feedback.
 - Two days kept free after posting to answer replies and fix urgent issues.
+- Community Support plan page live (what it includes, price from interview answers, how to buy) and a one-page support agreement.
 
 ## 15. Board setup commands (S1-11)
 

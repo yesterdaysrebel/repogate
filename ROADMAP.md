@@ -4,6 +4,8 @@
 
 Changes from v1: the product is now sold three ways (free Community, hosted Cloud, self-hosted Enterprise), built on a split between a control plane and an agent the customer runs. Review findings on safe-settings, gates, threat-model timing, licensing, launch channels, pricing and fail-safe behaviour are folded in.
 
+Changes in v2.2 (18 Nov 2026): more ways to pay without closing the code: a capped pay-as-you-go Cloud Starter plan, a support plan for Community, Enterprise managed in the customer's own cloud, and fixed-price services; compliance evidence (access-review reports for auditors) named as a paid feature; Cloud hosted on an open-source stack. New prices are marked to test in interviews.
+
 Changes in v2.1: the agent checks every job against the customer's policy itself; the policy file moves to its own repository whose protected branch the bot cannot change; emergency access is capped by policy; the `ee/` folder starts in Sprint 6; Cloud legal documents and a Cloud scope-cut order are added.
 
 ## 1. Product definition
@@ -12,13 +14,17 @@ Changes in v2.1: the agent checks every job against the customer's policy itself
 
 **Who can use it.** Any organization on GitHub. It is a general product, not a tool for one company.
 
-**Three ways to buy, one product.**
+**Ways to buy, one product.** The code stays public and self-hosting stays free. People pay for what an organization needs on top: proof for auditors, control over approvals, someone accountable, or not running it at all.
 
 | Offer | For | Price | Delivery |
 | --- | --- | --- | --- |
 | Community | Small teams, evaluation, word of mouth | Free | Open source (Apache 2.0), fully self-hosted |
+| Community Support (from launch) | Teams self-hosting the free version | About $3,000 a year *(to test)* | Response times, early security notices, upgrade help; no code changes |
+| Cloud Starter | Small teams trying Cloud | Free up to 25 requests a month, then about $3 a request, **capped at the Team price** *(to test)* | As Cloud Team |
 | Cloud | Most paying customers | Team $250/mo, Business $600/mo | We host the control plane; the customer runs a small agent |
 | Enterprise | Strict security and regulated organizations | Annual contract, from about $15,000 a year | Self-hosted, paid features unlocked by a licence key |
+| Enterprise, managed in your cloud (by demand) | Organizations whose data must stay in their own account or country | From about $25,000 a year *(to test)* | Runs in the customer's cloud account; we operate it |
+| Services | Anyone, especially before an audit | Fixed-price packages *(to test)* | Policy set-up, migration from manual access, compliance evidence set-up |
 
 **The split that makes this work.** RepoGate has two parts:
 
@@ -119,7 +125,29 @@ Multi-step and automatic approval rules; scheduled access-review reports; severa
 
 The Business features, self-hosted, unlocked by a signed key checked offline. Includes a support response time, security questionnaires answered, and paid installation help.
 
-**Why the line sits here.** What one team needs to run it is free. What a company needs to govern many teams, satisfy an auditor, or not run it at all is paid. The main reason to pay for Team is not running it.
+### Cloud Starter (pay as you go, capped), by demand after Cloud Team
+
+Cloud Team's features for teams that use it rarely. The first 25 requests a month are free, then each request costs about $3, and the monthly bill never exceeds the Team price. A team that uses it a lot simply pays what Team costs. Per-request pricing is for getting started, not the main model: volumes are small (dozens of requests a month per organization), a meter discourages the requests that make access safer, and security and finance buyers prefer a predictable bill. Prices to test in interviews.
+
+### Community Support (from the public launch)
+
+For teams that self-host the free version and want someone accountable: a response time (two business days, one for security), security fixes announced to them before public disclosure, and help with upgrades. No code changes: it earns from the day Community is public. About $3,000 a year, to test.
+
+### Enterprise, managed in your cloud (by demand)
+
+Enterprise, running in the customer's own cloud account and region, operated by us through a deploy pipeline they can audit. For organizations whose data must not leave their account or country. Priced above Enterprise because it includes operations, from about $25,000 a year, to test.
+
+### Services (fixed price)
+
+Setting up the policy for an organization, moving from manual access to RepoGate, and setting up compliance evidence for an audit. Fixed-price packages so buyers can approve them without a long negotiation.
+
+### Compliance evidence (Business and Enterprise)
+
+Scheduled access-review reports: who had which access, approved by whom, and when it was removed, in the form SOC 2 and ISO 27001 auditors accept. Built from the git history RepoGate already writes, so it is mostly reporting. This is the feature regulated buyers ask about first.
+
+**Why the line sits here.** What one team needs to run it is free. What a company needs to govern many teams, satisfy an auditor, or not run it at all is paid. The main reason to pay for Team is not running it; for Business and Enterprise it is the audit evidence and the approval controls.
+
+**How we run Cloud.** On an open-source stack (Kubernetes, Argo CD, Prometheus and Grafana) to keep running costs to tens of dollars a month, with a managed PostgreSQL in production, where a lost database or a bad restore would hurt most. Three things are done properly from day one: backups with a tested restore, customers' Slack tokens encrypted at rest, and uptime alerts. A design record settles the platform before S6-03.
 
 **Code licences.** Everything in the Community table is Apache 2.0. Cloud-only code (data separation per customer, sign-up, billing, health monitor) and every paid feature live in an `ee/` folder under a source-available licence (for example the Elastic License 2.0), so nobody can host a competing Cloud from our code or remove the Enterprise key check.
 
@@ -296,7 +324,9 @@ The thresholds are the author's and can be changed by the owner.
 - **Design partners:** the two interviewed engineers, free for life on Cloud Team or Community, in return for feedback every two weeks.
 - **Launch channels:** the safe-settings issue tracker and community; GitHub discussions requesting temporary or just-in-time access; platform-engineering communities. Not the organization-wide environments thread, since environments are out of scope.
 - **Positioning:** least-privilege access and self-service changes for GitHub, at a price small teams accept. Open source to self-host, or hosted without your GitHub credentials ever leaving your network.
-- **Pricing:** Cloud Team $250 a month, Business $600 a month, Enterprise from about $15,000 a year. Founding price for Cloud Team: $175 a month for the first 20 organizations, locked for 12 months. Annual billing gives two months free. Monthly billing, no contract, for Cloud.
+- **Pricing:** Cloud Team $250 a month, Business $600 a month, Enterprise from about $15,000 a year. Founding price for Cloud Team: $175 a month for the first 20 organizations, locked for 12 months. Annual billing gives two months free. Monthly billing, no contract, for Cloud. To test in interviews before launch: Community Support about $3,000 a year; Cloud Starter free up to 25 requests a month, then about $3 a request, capped at the Team price; Enterprise managed in your cloud from about $25,000 a year.
+- **Order of offers:** Community first, to be found and trusted; Community Support at the public launch (no code needed); Cloud Team in March; Cloud Starter, Enterprise, managed-in-your-cloud and evidence packs when the first prospects ask for them.
+- **Running costs:** Cloud on an open-source stack costs tens of dollars a month to run; the cost per customer is under a dollar a month plus card fees (about 3%). Break-even on running costs is about three Team customers.
 - **Revenue target:** 40 Cloud Team customers, the first 20 at the founding price, is about $100,000 a year (about $120,000 once founding prices end); a realistic 12-month target if Gate D passes.
 
 ## 10. Risks
@@ -335,3 +365,5 @@ The thresholds are the author's and can be changed by the owner.
 4. Whether the founding price is locked for 12 months or for as long as the customer stays.
 5. Whether the member limits per tier (100 and 500) suit the market, to be checked in interviews.
 6. Which chat app gets the second adapter. The plan assumes Microsoft Teams, decided by what the next interviews ask for.
+7. The prices marked *to test*: Community Support, Cloud Starter and Enterprise managed in your cloud. Settled from interview answers before the public launch (S5).
+8. Which platform hosts Cloud: an existing Kubernetes platform you run, or a new open-source stack on small servers. Settled by a design record before S6-03.
