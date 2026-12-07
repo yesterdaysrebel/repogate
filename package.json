@@ -19,9 +19,9 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@slack/bolt": "5.1.0",
-    "@slack/types": "3.3.0",
-    "octokit": "5.0.5",
+    "@slack/bolt": "5.2.0",
+    "@slack/types": "3.3.1",
+    "octokit": "5.0.7",
     "pino": "10.4.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"
